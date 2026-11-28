@@ -11,6 +11,17 @@ Feature ID: `connections`.
 - Saved instance aliases appear in workspace and conversation headers as well as
   the instance picker. Renaming an instance updates a retained workspace without
   replacing its open chat, draft or connection.
+- `connections.profiles_shown` — Fork (Wing Voice): a per-instance "Profiles
+  shown" setting, edited from the connection setup screen's name/save card for
+  an already-saved instance (a brand-new instance has no stable id to key it
+  by): all discovered profiles, or a chosen list. Empty/unset means all
+  profiles; this is the default for every instance. With a chosen list, the
+  instance never opens a socket, requests credentials, or reads a list,
+  Recents entry or health/activity row for a profile outside it - not at cold
+  start, not later in the background - and profile chips, the bot list and
+  health alerts only ever show the allowed profiles. Opening an existing chat
+  in a hidden profile on demand (e.g. a notification tap) still works, and
+  leaving it again returns to the allowed view without un-hiding the others.
 - `connections.recover` — Recover temporary connection and conversation failures automatically, with retry delays capped at 30 seconds. Foreground return, network changes and Retry bypass the delay. Authentication or configuration failures remain actionable; setup can be cancelled safely.
 
 A failed HTTP GET gets one immediate transport retry before changing the shared
@@ -229,6 +240,34 @@ is not separately verified by a device measurement in this same card - a
 follow-up install/measure card confirms it against the two numeric targets
 above (cold start socket count and the chat-switch badge).
 
+Fork (Wing Voice): all three fan-out fixes above still contact every
+discovered profile - cheaply, lazily or once-cached, but still every one of
+them. Card t_e3531631 found that for an instance that only ever uses one of
+several profiles configured on its Hermes host (a `default`/`checker`-style
+profile that exists but is never opened is exactly this case), that
+per-profile cost is itself the thing to remove, not shave further: a new
+per-instance "Profiles shown" setting (see `connections.profiles_shown`
+above) filters the single, shared `ProfileDiscovery` result at the point
+every one of these fan-outs reads it - cold start's own discovery and
+initial profile selection, Recents' and Activity's per-profile loops, and
+detached-work's roster scan - so a filtered-out profile's name never reaches
+any of them, the same way removing it from the server would. Durable
+pending-turn restoration (`_restorePendingBatched`/`_restorePending`, the one
+fan-out that is deliberately eager and global per the note above) is filtered
+the same way: a pending turn in a hidden profile stays untouched instead of
+reconnecting in the background, until the filter is lifted or that chat is
+opened directly. The shared-group "default" owner `GroupNotificationSession`
+reads and writes through (see the `onAttention`-driven activation in
+`profile_workspace_controller.dart`) is gated by the same filter, so limiting
+an instance to one profile also means it stops polling the group-notification
+owner if that owner's profile is not in the list. Explicit, single-profile
+actions - `switchProfile`, and the notification-open path
+(`_selectChatProfile`) - validate the target against the real, unfiltered
+server roster, never the filtered one, so opening an existing chat in a
+hidden profile on demand (e.g. a notification tap) still works; only the
+discovery view they publish back into the shared cache afterward is filtered,
+so doing so does not un-hide every other profile in chips/browsers.
+
 ```sh
 flutter test --no-pub test/profile_resume_freshness_test.dart test/profile_workspace_controller_test.dart test/profile_notification_recovery_test.dart test/profile_focus_recovery_test.dart test/profile_empty_history_test.dart test/workspace_connection_failure_test.dart test/server_connection_label_test.dart test/server_connection_status_test.dart test/connection_diagnostics_test.dart test/fork/resume_connection_burst_test.dart test/fork/visible_chat_resume_priority_test.dart test/fork/visible_chat_resume_bandwidth_test.dart
 ```
@@ -283,6 +322,14 @@ verifies the per-step resume timeline.
 `profile_empty_history_test.dart` verifies that an HTTP history failure remains
 visible and retryable while the live socket stays connected, and that an explicit
 history retry clears the limited status without starting chat recovery.
+`profile_workspace_controller_test.dart`'s "instance profile filter
+(t_e3531631)" group verifies the "Profiles shown" setting above: filtering to
+one profile contacts no other profile's socket, RPC or REST read, at cold
+start or through an explicit Recents/Activity refresh, even for one with a
+durable pending turn; an explicit "all profiles" selection is a no-op,
+matching the unfiltered fan-out order and restoration exactly; and opening a
+filtered-out profile's chat on demand still connects it, without un-hiding it
+in the published discovery list.
 
 A continuous backward swipe can cross both earlier setup cards. The chosen card stays visible after release; returning to the address retains completed results younger than five minutes and preserves entered fields. Navigation never extends that window; expired results require another check before advancing or saving. Leaving during a pending check still cancels it.
 

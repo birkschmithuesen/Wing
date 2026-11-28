@@ -38,3 +38,9 @@ Preconditions: use the [shared baseline](../FEATURE_MAP.md#baseline-precondition
 ## Gotchas
 
 The default profile cannot be deleted or have its underlying identity renamed. A bot display name differs from its profile identifier. Stock-backend CRUD requires the disposable stock runner.
+
+Fork (Wing Voice): an instance's "Profiles shown" setting
+([connections.md](connections.md)) only restricts
+which profiles the chat workspace contacts and shows (chips, bot list, health
+alerts, Recents/Activity). Profile management here always discovers and
+lists every profile the server reports, regardless of that setting.

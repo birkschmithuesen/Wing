@@ -11,6 +11,75 @@ commit between that base and `origin/voice-offline` to date, newest first.
 See [AGENTS.md](AGENTS.md#fork-changelog) for the rule that keeps this file and
 the README feature list current for every future change.
 
+## 2026-11-28
+
+### Wing can be limited to chosen profiles, with the selected one always initialized first
+- **What:** a new per-instance "Profiles shown" setting
+  (`AppPreferences.profilesShownFor`/`setProfilesShown`, keyed by
+  `connection.id`; empty set, the default, means every discovered profile).
+  `ProfileWorkspaceController._filterAllowedProfiles` applies it to the single
+  `ProfileDiscovery` result at every point a background fan-out consumes it:
+  cold start's own discovery and initial profile selection (`_initialize`),
+  Recents' per-profile loop (`_refreshRecents`), Activity's per-profile
+  ownership scan and its choice of which profile's socket to probe
+  (`refreshActivity`), and detached-work's roster scan (`_readDetachedWork`).
+  A filtered-out profile's name never reaches any of these, the same way
+  removing it from the server would - no socket, no credentials request, no
+  list/Recents/health read, not at cold start, not later in the background.
+  Durable pending-turn restoration (`_restorePendingBatched`/
+  `_restorePending`), the one fan-out that stays deliberately eager and
+  global across every served profile per the note below, is filtered the
+  same way: a pending turn in a hidden profile stays untouched instead of
+  reconnecting in the background, until the filter is lifted or that profile
+  is opened directly. The shared-group "default" owner
+  (`GroupNotificationSession`'s `read`/`command` closures, driven by
+  `onAttention`) is gated by the same filter via a new `isProfileAllowed`
+  check alongside the existing `isProfileServed` one, so limiting an instance
+  also stops it polling the group-notification owner when that owner's
+  profile is not in the list. Explicit, single-profile actions -
+  `switchProfile` and the notification-open path (`_selectChatProfile`) -
+  validate their target against the real, unfiltered server roster (so
+  opening a hidden profile's chat on demand, e.g. a notification tap, still
+  works), but now publish only the filtered view back into the shared
+  `_discovery` cache afterward, so doing so does not un-hide every other
+  profile in chips/browsers. Adds a "Profiles shown" row to the connection
+  setup screen's name/save card, for an already-saved instance only (a
+  brand-new instance has no stable id to key the setting by), opening a
+  simple all/chosen-list picker sheet (new `_ProfileFilterSheet` in
+  `connection_setup_screen.dart`).
+- **Why:** Birk's 2026-11-28 22:15 device measurement (build `43f3a2fe`)
+  found `workspace.initialized` firing 6.8s after
+  `workspace.initialization_started`, with 9 `ws.connect_started` events in
+  the first 30s across `default`/`checker`/`birk`/`cothinker`/
+  `cothinker-coach`/`flaeming`/`librarian` - several profiles Birk never
+  uses. Birk's decision: limiting Wing to his own profile is an acceptable
+  fix for that cost, rather than micro-optimising each fan-out path further
+  (card t_e3531631).
+- **Fork edits of upstream files:** `lib/core/services/app_preferences.dart`,
+  `lib/core/services/profile_workspace_controller.dart`,
+  `lib/core/services/connection_setup_session.dart`,
+  `lib/core/screens/connection_setup_screen.dart`, `lib/main.dart`.
+- **Tests:** `test/profile_workspace_controller_test.dart`, new group
+  "instance profile filter (t_e3531631)": "instance filtered to one profile
+  never contacts any other profile, not even one with a durable pending
+  turn, at cold start or in the background Recents/Activity fan-out" (a
+  rebuilt controller with `host.profiles = ['default', 'checker', 'birk',
+  'cothinker']`, a durable pending turn seeded for `checker`, and the filter
+  set to `{'birk'}`: `host.connectOrder == ['birk']` right after
+  `initialize()`, and `host.connectsByProfile.keys`/`host.calls`/
+  `host.reads` touch only `'birk'` after an explicit `refreshRecents()` +
+  `refreshActivity()`); "an explicit 'all profiles' filter is a no-op..."
+  (same setup with the filter set to `{}`: the selected profile still
+  connects first and a background profile with a durable pending turn still
+  restores lazily after it, exactly as with no filter configured); "a chat
+  in a filtered-out profile still opens on demand..." (`switchProfile` to the
+  hidden profile still connects it and succeeds, the published discovery
+  stays filtered, and switching back to the allowed profile still works).
+  Not run locally - this sandbox has no Flutter SDK (see
+  `tools/factory/ci-suite.sh`'s own comment); verification is via the real
+  CI run this branch's eventual merge triggers.
+- **Merge:** pending · **Card:** t_e3531631
+
 ## 2026-11-27
 
 ### A closed chat's "Process updates unavailable" alert no longer outlives the chat

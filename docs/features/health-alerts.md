@@ -116,3 +116,8 @@ Configured, connecting, missing or unavailable runtime retains an earlier issue
 as last known. Confirmed membership removal/disable still retires the appropriate
 target, including when another profile is selected. An older pending read cannot
 revive the target after a configuration mutation.
+
+Fork (Wing Voice): an instance's "Profiles shown" setting
+([connections.md](connections.md)) limits which profile's issues this
+surface can observe in the first place - a filtered-out profile is never
+probed, so it never raises an alert here either.
