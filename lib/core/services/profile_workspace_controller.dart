@@ -10427,7 +10427,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
           chat: chat._runtime.turnRevision,
     };
     try {
-      final profiles = await source.gateway.discover();
+      final profiles = _filterAllowedProfiles(await source.gateway.discover());
       unawaited(_refreshDetachedWork(source, discovery: profiles));
       if (_closed) return;
       final response = await source.gateway.call('session.active_list');
