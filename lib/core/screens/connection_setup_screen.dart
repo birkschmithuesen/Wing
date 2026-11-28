@@ -1204,14 +1204,15 @@ class _ProfileFilterSheetState extends State<_ProfileFilterSheet> {
                 }),
               ),
           const SizedBox(height: 8),
-          FilledButton(
-            key: const Key('profiles-shown-save'),
-            onPressed: (_all || _chosen.isNotEmpty)
+          StudioFormActions(
+            onCancel: () => Navigator.of(context).pop(),
+            onConfirm: (_all || _chosen.isNotEmpty)
                 ? () => Navigator.of(
                     context,
                   ).pop(_all ? const <String>{} : _chosen)
                 : null,
-            child: const Text('Save'),
+            confirmLabel: 'Save profiles shown',
+            confirmKey: const Key('profiles-shown-save'),
           ),
         ],
       ),
