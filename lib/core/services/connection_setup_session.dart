@@ -15,10 +15,14 @@ class ConnectionSetupCheck {
       checking = probe.checking,
       verified = probe.verified,
       preferredProfileLabel = probe.discovery?.serverPreferred.label,
+      profiles = List.unmodifiable(
+        probe.discovery?.profiles.map((profile) => profile.name) ?? const [],
+      ),
       error = probe.error;
   final Map<ConnectionCheck, ConnectionCheckStatus> statuses;
   final bool checking, verified;
   final String? preferredProfileLabel;
+  final List<String> profiles;
   final String? error;
 }
 
@@ -82,10 +86,14 @@ class ConnectionSetupSession extends ChangeNotifier {
     required ConnectionProbe Function(ConnectionAccess) createProbe,
     required Future<SavedConnection> Function(SavedConnection) onSave,
     required Future<void> Function(ConnectionIcon)? onSaveIcon,
+    Set<String> initialProfilesShown = const {},
+    Future<void> Function(Set<String>)? onSaveProfilesShown,
     DateTime Function()? now,
   }) : _initialAccess = initialAccess,
        _saved = savedConnections,
        _onSaveIcon = onSaveIcon,
+       _onSaveProfilesShown = onSaveProfilesShown,
+       _profilesShown = initialProfilesShown,
        _now = now ?? DateTime.now,
        _probe = ConnectionSetupProbe(createProbe: createProbe, now: now) {
     _cloud = cloud;
@@ -140,6 +148,23 @@ class ConnectionSetupSession extends ChangeNotifier {
   late final HermesCloud _cloud;
   late final Future<SavedConnection> Function(SavedConnection) _onSave;
   final Future<void> Function(ConnectionIcon)? _onSaveIcon;
+  final Future<void> Function(Set<String>)? _onSaveProfilesShown;
+  Set<String> _profilesShown;
+
+  /// Which profiles this instance is allowed to contact; empty means every
+  /// discovered profile is shown. Only editable for an already-saved
+  /// instance (see [canEditProfilesShown]) - a brand-new instance has no
+  /// stable id yet to key this setting by.
+  Set<String> get profilesShown => _profilesShown;
+  bool get canEditProfilesShown => _onSaveProfilesShown != null;
+
+  Future<void> setProfilesShown(Set<String> allowed) async {
+    if (_closed || _saving || _onSaveProfilesShown == null) return;
+    await _onSaveProfilesShown!(allowed);
+    if (_closed) return;
+    _profilesShown = allowed;
+    _publish();
+  }
   final ConnectionSetupProbe _probe;
   final DateTime Function() _now;
   late ConnectionSetupDraft _draft;

@@ -5821,6 +5821,182 @@ void main() {
     },
   );
 
+  group('instance profile filter (t_e3531631)', () {
+    test(
+      'instance filtered to one profile never contacts any other profile, '
+      'not even one with a durable pending turn, at cold start or in the '
+      'background Recents/Activity fan-out',
+      () async {
+        host.profiles = ['default', 'checker', 'birk', 'cothinker'];
+        final connection = controller.connection;
+        controller.dispose();
+        host.calls.clear();
+        host.reads.clear();
+        host.connectsByProfile.clear();
+        host.connectOrder.clear();
+        await preferences.setStringList(
+          'profile_pending_v2_filtered-cold-start',
+          [
+            jsonEncode(
+              ProfileSessionKey(
+                WorkspaceScope(
+                  connectionId: connection.id,
+                  connectionIdentity: 'filtered-cold-start',
+                  profileName: 'checker',
+                ),
+                'stuck',
+              ).toJson(),
+            ),
+          ],
+        );
+        await appPreferences.setProfilesShown(connection.id, {'birk'});
+        controller = ProfileWorkspaceController(
+          connectionIdentity: 'filtered-cold-start',
+          access: ConnectionAccess(connection: connection, dashboardOAuth: null),
+          preferences: preferences,
+          appPreferences: appPreferences,
+          gatewayFactory: host.gateway,
+          onAttention: (notification) async {},
+        );
+        await controller.initialize();
+        expect(controller.initialized, isTrue);
+        expect(controller.current?.scope.profileName, 'birk');
+        expect(
+          host.connectOrder,
+          ['birk'],
+          reason:
+              'exactly one socket connects in the first 30s, for the '
+              'selected profile, with nothing connecting ahead of it - not '
+              'the shared-group "default" owner and not a filtered-out '
+              'profile with a durable pending turn',
+        );
+
+        await controller.refreshRecents();
+        await controller.refreshActivity();
+        expect(
+          host.connectsByProfile.keys,
+          ['birk'],
+          reason:
+              'the Recents/Activity background fan-out must not reach a '
+              'filtered-out profile either',
+        );
+        expect(
+          host.calls.map((call) => call.$1).toSet(),
+          {'birk'},
+          reason: 'no RPC for any profile other than the allowed one',
+        );
+        expect(
+          host.reads.map((read) => read.$2['profile']).toSet(),
+          {'birk'},
+          reason: 'no list/recents read for any other profile',
+        );
+      },
+    );
+
+    test(
+      'an explicit "all profiles" filter is a no-op: the selected profile '
+      'still connects first, alone, and a background profile with a '
+      'durable pending turn still restores lazily after it',
+      () async {
+        host.profiles = ['a', 'b', 'c'];
+        final connection = controller.connection;
+        controller.dispose();
+        host.calls.clear();
+        host.reads.clear();
+        host.connectsByProfile.clear();
+        host.connectOrder.clear();
+        await preferences.setStringList(
+          'profile_pending_v2_filtered-all-profiles',
+          [
+            jsonEncode(
+              ProfileSessionKey(
+                WorkspaceScope(
+                  connectionId: connection.id,
+                  connectionIdentity: 'filtered-all-profiles',
+                  profileName: 'c',
+                ),
+                'stuck',
+              ).toJson(),
+            ),
+          ],
+        );
+        await appPreferences.setProfilesShown(connection.id, const {});
+        controller = ProfileWorkspaceController(
+          connectionIdentity: 'filtered-all-profiles',
+          access: ConnectionAccess(connection: connection, dashboardOAuth: null),
+          preferences: preferences,
+          appPreferences: appPreferences,
+          gatewayFactory: host.gateway,
+        );
+        await controller.initialize();
+        expect(controller.initialized, isTrue);
+        expect(controller.current?.scope.profileName, 'a');
+        expect(
+          host.connectOrder.first,
+          'a',
+          reason:
+              'the selected profile connects first, alone, ahead of any '
+              'background batch, exactly as with no filter configured',
+        );
+        expect(
+          host.connectOrder,
+          contains('c'),
+          reason:
+              'with "all profiles", a background profile with a durable '
+              'pending turn still restores, just after the selected one',
+        );
+      },
+    );
+
+    test(
+      'a chat in a filtered-out profile still opens on demand, as a '
+      'notification tap would, and the instance can switch back to the '
+      'allowed profile afterward',
+      () async {
+        host.profiles = ['birk', 'checker'];
+        final connection = controller.connection;
+        controller.dispose();
+        host.calls.clear();
+        host.reads.clear();
+        host.connectsByProfile.clear();
+        host.connectOrder.clear();
+        await appPreferences.setProfilesShown(connection.id, {'birk'});
+        controller = ProfileWorkspaceController(
+          connectionIdentity: 'filtered-open-on-demand',
+          access: ConnectionAccess(connection: connection, dashboardOAuth: null),
+          preferences: preferences,
+          appPreferences: appPreferences,
+          gatewayFactory: host.gateway,
+        );
+        await controller.initialize();
+        expect(controller.current?.scope.profileName, 'birk');
+        expect(host.connectsByProfile.containsKey('checker'), isFalse);
+
+        expect(
+          await controller.switchProfile('checker'),
+          isTrue,
+          reason:
+              "opening a hidden profile's chat on demand must still work, "
+              'e.g. from a notification tap',
+        );
+        expect(host.connectsByProfile['checker'], greaterThanOrEqualTo(1));
+        expect(
+          controller.discovery!.profiles.map((p) => p.name),
+          ['birk'],
+          reason:
+              'opening a hidden profile on demand must not un-hide every '
+              'other profile in chips/browsers',
+        );
+
+        expect(
+          await controller.switchProfile('birk'),
+          isTrue,
+          reason: 'leaving it again returns to the allowed profile',
+        );
+      },
+    );
+  });
+
   test(
     'stock batched clarification routes the unanswered question ID',
     () async {

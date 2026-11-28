@@ -768,6 +768,44 @@ class AppPreferences {
     return result;
   }
 
+  static String _profileFilterKey(String connectionId) =>
+      'profile_filter_v1:$connectionId';
+
+  /// The profiles this instance is allowed to contact. An empty set means
+  /// every discovered profile is shown; this is also the default and the
+  /// safe fallback for any unreadable value, so a corrupt setting can never
+  /// lock the user out of every profile.
+  Set<String> profilesShownFor(String connectionId) {
+    final raw = _preferences.getStringList(_profileFilterKey(connectionId));
+    return raw == null || raw.isEmpty ? const {} : Set.unmodifiable(raw);
+  }
+
+  /// Persists which profiles this instance may contact. Pass an empty set
+  /// to show every discovered profile again.
+  Future<AppPreferenceSaveResult> setProfilesShown(
+    String connectionId,
+    Set<String> allowed,
+  ) async {
+    if (_closed) throw StateError('App settings are closed');
+    final key = _profileFilterKey(connectionId);
+    final previous = _preferences.getStringList(key);
+    if (allowed.isEmpty) {
+      if (previous == null) return AppPreferenceSaveResult.unchanged;
+      if (!await _writeRaw(key, null)) {
+        throw StateError('Could not save the profile filter.');
+      }
+      return AppPreferenceSaveResult.saved;
+    }
+    final value = allowed.toList()..sort();
+    if (previous != null && listEquals(previous, value)) {
+      return AppPreferenceSaveResult.unchanged;
+    }
+    if (!await _writeRaw(key, value)) {
+      throw StateError('Could not save the profile filter.');
+    }
+    return AppPreferenceSaveResult.saved;
+  }
+
   Future<void> _freshBackupObservation(Iterable<String> ids) async {
     try {
       await _preferences.reload();
