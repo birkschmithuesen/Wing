@@ -160,7 +160,7 @@ class ConnectionSetupSession extends ChangeNotifier {
 
   Future<void> setProfilesShown(Set<String> allowed) async {
     if (_closed || _saving || _onSaveProfilesShown == null) return;
-    await _onSaveProfilesShown!(allowed);
+    await _onSaveProfilesShown(allowed);
     if (_closed) return;
     _profilesShown = allowed;
     _publish();

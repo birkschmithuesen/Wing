@@ -1166,7 +1166,7 @@ class _ProfileFilterSheet extends StatefulWidget {
 
 class _ProfileFilterSheetState extends State<_ProfileFilterSheet> {
   late bool _all = widget.selected.isEmpty;
-  late Set<String> _chosen = Set.of(widget.selected);
+  late final Set<String> _chosen = Set.of(widget.selected);
 
   @override
   Widget build(BuildContext context) => SafeArea(
