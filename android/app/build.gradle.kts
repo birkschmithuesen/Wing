@@ -30,7 +30,10 @@ abstract class GenerateLauncherShortcuts : DefaultTask() {
 
 val keystoreProperties = Properties()
 val keystorePath = rootProject.projectDir.parentFile.resolve("key.properties")
-val minimumInstalledVersionCode = 2127
+// Fork (Wing Voice): floor raised to the base code (pubspec 1.4.1+2518) of the
+// installed 25182-series build (2518 * 10 + arm64 ABI code 2), so every build
+// stays installable with `pm install -r`.
+val minimumInstalledVersionCode = 2518
 if (keystorePath.exists()) {
    keystoreProperties.load(FileInputStream(keystorePath))
 }
