@@ -69,6 +69,8 @@ confirmation, naming the destination and keeping messages and drafts.
 Moving a saved chat prepares its Hermes execution policy automatically before
 changing the folder; opening or sending a message in the chat first is unnecessary.
 
+Chat-list read failures place the icon-only Retry inside the error notice. Reloads keep the existing header progress cue and disable repeated recovery while reading. Browser, pagination and focus-recovery suites drive that action through the production view.
+
 ## Driving it with Wing harnesses
 
 Preconditions: use the [shared baseline](../FEATURE_MAP.md#baseline-preconditions). Use the [verification workflow](../../.agents/skills/verify-wing/SKILL.md) for launch, readiness, evidence and cleanup.
@@ -167,6 +169,11 @@ name listed as unserved renders disabled and does not invoke its tap/long-press
 callbacks, while a served profile alongside it stays selectable.
 
 ## Gotchas
+
+New chats carry Wing's mobile client identity and installed version, including
+ordinary, project, replacement and canonical Bot Chat creation. See the
+[connection attribution checks](connections.md#gotchas). Existing chats retain
+their server-owned creation metadata.
 
 Bot chats are hidden from the ordinary list unless Show automated chats is enabled. A completed row mutation and a successful background refresh are separate observations. Move and delete use a fresh owner-issued revision and execution generation; a concurrent turn or edit can refuse the action without changing the row. Delete retires the runtime through the same stock owner transaction that removes its history.
 

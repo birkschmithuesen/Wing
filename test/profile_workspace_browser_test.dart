@@ -1,3 +1,4 @@
+import 'support/wing_client_identity_fixture.dart';
 import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
@@ -1697,7 +1698,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('Could not finish loading'), findsWidgets);
     expect(find.text('No chats here yet'), findsNothing);
-    expect(find.text('Retry'), findsWidgets);
+    expect(find.byTooltip('Retry'), findsWidgets);
   });
 }
 
@@ -1729,6 +1730,7 @@ class _ProjectFilterFixture extends ProfileBrowserFixture {
   ProfileGateway gateway(WorkspaceScope scope) {
     final base = super.gateway(scope);
     return ProfileGateway(
+      loadClientIdentity: loadTestWingClientIdentity,
       scope: scope,
       discover: base.discover,
       get: (path, query) async {

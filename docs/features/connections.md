@@ -8,6 +8,7 @@ Feature ID: `connections`.
 
 - `connections.verify` — Check credentials, the gateway Webapp address and canonical chat authority in place. Check connection updates a permanent compact status area without scrolling or moving the fields and actions. The full-width Check connection action sits above compact result LEDs, with status descriptions for accessibility. The fixed header shows checking progress even while the keyboard closes; Next opens name/save only after success. Edits invalidate the previous check.
 - `connections.save` — Persist and reopen the selected connection.
+- **Remove instance** clears that instance’s alerts. Other saved instances keep their alerts.
 - Saved instance aliases appear in workspace and conversation headers as well as
   the instance picker. Renaming an instance updates a retained workspace without
   replacing its open chat, draft or connection.
@@ -37,6 +38,10 @@ recovery indicator; an unresponsive socket follows normal recovery.
 
 Open connection setup at first launch or use Hermes instances to add or edit an instance. Use Next or swipe left/right between address, sign-in and name/save. Cards follow the swipe and settle into place; an unfinished swipe returns without changing the step. Next stays in a fixed footer. The normal phone layout fits on one screen, with scrolling retained for enlarged text and the keyboard. Check connection stays on sign-in with its results; Next or a forward swipe opens name/save after all checks pass. Completed results remain available across all three cards for five minutes from completion, unless connection details change. Returning within that window allows forward swipes without checking again. Save explicitly, or import a shared connection, then reopen it.
 
+For a recurring interruption, use **App settings → About → Diagnostic logs → Share**
+to export the retained connection timeline and Android network context. See
+[local diagnostics](app-preferences-backup.md) for contents and retention.
+
 ## Driving it with Wing harnesses
 
 Preconditions: use the [shared baseline](../FEATURE_MAP.md#baseline-preconditions). Use the [verification workflow](../../.agents/skills/verify-wing/SKILL.md) for launch, readiness, evidence and cleanup.
@@ -64,6 +69,17 @@ Opening that alert shows the same connection-details sheet as the status icon,
 for the captured instance. It does not switch the selected workspace.
 
 ## Gotchas
+
+Wing identifies itself to Hermes as a mobile client with its installed app version.
+It repeats that announcement on each connection, after the server greeting and
+before connected observers can send work. This descriptive label grants no access.
+The same identity accompanies new chats, including project and Bot Chats.
+
+Focused attribution and transport checks:
+
+```sh
+flutter test --no-pub test/wing_client_identity_test.dart test/approval_capability_transport_test.dart test/profile_live_contract_test.dart test/gateway_headers_transport_test.dart
+```
 
 A successful probe does not establish a saved connection. Reopen from Android secure storage. Cancelled or replaced setup must not acquire the next route.
 
@@ -337,3 +353,8 @@ Transport outages use the existing Alerts presentation, so acknowledgement or
 snooze does not leave a duplicate outage banner in the workspace. The status
 indicator still opens connection details. A failure specific to opening a chat
 keeps local recovery beside the affected view.
+
+Saved access also identifies [cross-instance group members](bots.md). Replacing or
+removing that access retires pending peer work. Another saved connection with the
+same profile name cannot substitute for the member’s installation. Wing reads
+existing RoomLink capabilities; endpoint setup remains an operator task.

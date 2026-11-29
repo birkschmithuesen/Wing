@@ -359,6 +359,8 @@ elif sys.argv[3:] in (['shell', 'getprop', 'ro.kernel.qemu'],
                        ['shell', 'getprop', 'sys.boot_completed'],
                        ['shell', 'settings', 'get', 'secure', 'show_ime_with_hard_keyboard']):
     print('1')
+elif sys.argv[3:] == ['shell', 'getprop', 'debug.hwui.renderer']:
+    print('skiagl')
 elif sys.argv[3:] == ['shell', 'cmd', 'package', 'resolve-activity', '--brief', '-a', 'android.intent.action.MAIN', '-c', 'android.intent.category.HOME']:
     print('com.android.launcher/.Home')
 elif sys.argv[3:6] == ['shell', 'uiautomator', 'dump']:
@@ -487,6 +489,7 @@ class OwnedEmulatorRetirementTest(unittest.TestCase):
         def launch(*args, **kwargs):
             registered_until[0] = float('inf')
             process = Mock()
+            process.command = args[0]
             process.pid = 123
             process.poll.return_value = None
             def stopped(*args, **kwargs):
@@ -519,6 +522,15 @@ class OwnedEmulatorRetirementTest(unittest.TestCase):
              patch.object(gate.time, 'sleep', side_effect=advance):
             yield processes, clock
 
+    def test_launch_preserves_the_boot_compositor_and_vulkan(self):
+        with self.transport() as (processes, _):
+            with gate.owned_emulator():
+                command = processes[0].command
+                self.assertNotIn('-systemui-renderer', command)
+                features = command[command.index('-feature') + 1].split(',')
+                self.assertIn('Vulkan', features)
+                self.assertNotIn('-Vulkan', features)
+
     def test_next_suite_can_own_slot_after_process_exits_before_adb_unregisters(self):
         with self.transport() as (processes, clock):
             for _ in range(2):
@@ -540,6 +552,31 @@ class OwnedEmulatorRetirementTest(unittest.TestCase):
             self.assertIn('before_start', evidence)
             self.assertIn('after_cleanup', evidence)
             self.assertIn('memory', evidence['before_start'])
+
+    def test_native_crash_admission_uses_current_owned_lifecycle_evidence(self):
+        for exit_code in (-11, -9, -15, None):
+            with self.subTest(exit_code=exit_code), self.transport() as (processes, _):
+                started = gate.time.time()
+                with gate.owned_emulator():
+                    processes[0].poll.return_value = exit_code
+                os.utime(gate.OUTPUT / 'emulator-lifecycle.json', (started + 1, started + 1))
+                self.assertEqual(gate.has_native_emulator_crash(gate.OUTPUT, started),
+                                 exit_code == -11)
+                self.assertFalse(gate.has_native_emulator_crash(gate.OUTPUT, started + 2))
+
+    def test_native_crash_rejects_missing_or_unconfirmed_evidence(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory)
+            report = output / 'emulator-lifecycle.json'
+            self.assertFalse(gate.has_native_emulator_crash(output, 0))
+            for contents in ('{', '[]', '{}', json.dumps({
+                'pid': 123, 'exit_before_cleanup': -11, 'retirement_confirmed': False,
+            }), json.dumps({
+                'pid': True, 'exit_before_cleanup': -11, 'retirement_confirmed': True,
+            })):
+                with self.subTest(contents=contents):
+                    report.write_text(contents)
+                    self.assertFalse(gate.has_native_emulator_crash(output, 0))
 
     def test_unwritable_lifecycle_evidence_does_not_replace_native_failure(self):
         write_text = Path.write_text
@@ -578,7 +615,7 @@ class OwnedEmulatorRetirementTest(unittest.TestCase):
 
 class OwnedAndroidBootTest(unittest.TestCase):
     def exercise(self, title=None, installed=False, repeat=False, failed_dump=False,
-                 keyboard_enabled=True):
+                 keyboard_enabled=True, hwui_enabled=True):
         launcher = '<hierarchy><node package="com.android.launcher"/></hierarchy>'
         alert = ('<hierarchy><node resource-id="android:id/alertTitle" text="' +
                  (title or '') + '"/><node resource-id="android:id/aerr_wait" '
@@ -601,6 +638,11 @@ class OwnedAndroidBootTest(unittest.TestCase):
                 return 'UI hierarchy dumped to: /sdcard/wing-boot-ui.xml'
             if args[:2] == ('shell', 'cat'):
                 return next(reads)
+            if args == ('shell', 'getprop', 'sys.boot_completed'):
+                return '1'
+            if args == ('shell', 'getprop', 'debug.hwui.renderer'):
+                self.assertIn(('shell', 'su', '0', 'setprop', 'debug.hwui.renderer', 'skiagl'), calls)
+                return 'skiagl' if hwui_enabled else 'skiavk'
             if args == ('shell', 'settings', 'get', 'secure',
                         'show_ime_with_hard_keyboard'):
                 return '1' if keyboard_enabled else '0'
@@ -632,6 +674,20 @@ class OwnedAndroidBootTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.exercise(installed=True)
 
+    def test_restarts_framework_with_gles_before_launcher_provisioning(self):
+        calls = self.exercise()
+        stop = ('shell', 'su', '0', 'stop')
+        reset = ('shell', 'su', '0', 'setprop', 'sys.boot_completed', '0')
+        write = ('shell', 'su', '0', 'setprop', 'debug.hwui.renderer', 'skiagl')
+        start = ('shell', 'su', '0', 'start')
+        booted = ('shell', 'getprop', 'sys.boot_completed')
+        ui = ('shell', 'cat', '/sdcard/wing-boot-ui.xml')
+        self.assertEqual([calls.index(call) for call in [stop, reset, write, start, booted, ui]],
+                         sorted(calls.index(call) for call in [stop, reset, write, start, booted, ui]))
+        self.assertFalse(any('debug.renderengine.backend' in call for call in calls))
+        with self.assertRaisesRegex(RuntimeError, 'HWUI'):
+            self.exercise(hwui_enabled=False)
+
     def test_requires_real_software_keyboard_availability(self):
         with self.assertRaisesRegex(RuntimeError, 'software keyboard'):
             self.exercise(keyboard_enabled=False)
@@ -643,6 +699,34 @@ class GroupApprovalControlsTest(unittest.TestCase):
                                   'text': name.title()})
                 for name in names]
 
+    def test_group_setup_and_cleanup_wait_for_foreground_fixture_readiness(self):
+        reads = 0
+        mutations = []
+
+        def foreground(*args):
+            nonlocal reads
+            reads = 0
+
+        def state(path='/', data=None):
+            nonlocal reads
+            if path == '/':
+                reads += 1
+                if reads == 1:
+                    raise ConnectionResetError('QA server is still resuming')
+                return {'ready': True, 'lifecycle': 'paused' if reads == 2 else 'resumed'}
+            self.assertGreaterEqual(reads, 3, 'Mutation reached an unready fixture')
+            mutations.append(path)
+
+        with tempfile.TemporaryDirectory() as directory, \
+             patch.object(driver, 'adb', side_effect=foreground), \
+             patch.object(driver, 'state', side_effect=state), \
+             patch.object(driver, 'shade'), patch.object(driver, 'screenshot'), \
+             patch.object(driver.time, 'sleep'), \
+             patch.object(driver, 'nodes', side_effect=[self.controls('once', 'deny'),
+                                                       self.controls('review', 'deny')]):
+            driver.check_group_approval_rendering(Path(directory))
+        self.assertEqual(mutations, ['/native-group-approval', '/cancel-native-group-approval'] * 2)
+
     def test_expands_the_exact_group_card_when_another_chat_is_first(self):
         root = ET.fromstring('''<hierarchy><node><node>
             <node text="Other chat"/>
@@ -652,7 +736,8 @@ class GroupApprovalControlsTest(unittest.TestCase):
             </node></node></hierarchy>''')
         shown = list(root.iter('node'))
         with tempfile.TemporaryDirectory() as directory, \
-             patch.object(driver, 'state'), patch.object(driver, 'shade'), \
+             patch.object(driver, 'state', return_value={'ready': True, 'lifecycle': 'resumed'}), \
+             patch.object(driver, 'shade'), \
              patch.object(driver, 'screenshot'), \
              patch.object(driver.time, 'sleep'), patch.object(driver, 'adb') as adb, \
              patch.object(driver, 'nodes', side_effect=[shown, self.controls('once', 'deny'),
@@ -661,6 +746,41 @@ class GroupApprovalControlsTest(unittest.TestCase):
         taps = [call.args for call in adb.call_args_list
                 if call.args[:3] == ('shell', 'input', 'tap')]
         self.assertEqual(taps, [('shell', 'input', 'tap', '250', '250')] * 2)
+
+    def test_group_cleanup_waits_for_fixture_resume_after_closing_the_shade(self):
+        from http.client import RemoteDisconnected
+        focused, resumed, reads = False, False, 0
+
+        def adb(*args):
+            nonlocal focused
+            if args == ('shell', 'cmd', 'statusbar', 'collapse'):
+                focused = True
+
+        def shade():
+            nonlocal focused, resumed, reads
+            focused, resumed, reads = False, False, 0
+
+        def state(path='/', data=None):
+            nonlocal resumed, reads
+            if path == '/':
+                self.assertTrue(focused, 'Close the shade before waiting for the app')
+                reads += 1
+                if reads == 1:
+                    raise RemoteDisconnected('Cached fixture is still thawing')
+                resumed = reads >= 3
+                return {'ready': True, 'lifecycle': 'resumed' if resumed else 'inactive'}
+            if path == '/cancel-native-group-approval':
+                self.assertTrue(resumed, 'Cleanup reached the frozen fixture before resume')
+            return {}
+
+        with tempfile.TemporaryDirectory() as directory, \
+             patch.object(driver, 'adb', side_effect=adb), \
+             patch.object(driver, 'state', side_effect=state), \
+             patch.object(driver, 'shade', side_effect=shade), \
+             patch.object(driver, 'screenshot'), patch.object(driver.time, 'sleep'), \
+             patch.object(driver, 'nodes', side_effect=[self.controls('once', 'deny'),
+                                                       self.controls('review', 'deny')]):
+            driver.check_group_approval_rendering(Path(directory))
 
     def test_supported_short_and_review_layouts_are_accepted(self):
         driver.assert_group_approval_controls(self.controls('once', 'deny'), False)

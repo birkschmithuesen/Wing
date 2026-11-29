@@ -124,13 +124,15 @@ jobs:
       - name: Install pinned Android SDK
         timeout-minutes: 15
         run: python3 scripts/install_android_sdk.py "platform-tools" "platforms;android-36" "build-tools;36.0.0" "emulator" "system-images;android-36;google_apis;x86_64"
+      - name: Pin the Android emulator
+        timeout-minutes: 7
+        uses: ./.github/actions/setup-emulator
       - name: Enable emulator acceleration
         run: sudo chmod a+rw /dev/kvm
       - name: Expose Android tools to native drivers
         run: echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
-      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      - uses: ./.github/actions/setup-gradle
         with:
-          cache-provider: basic
           cache-read-only: true
       - uses: ./.github/actions/setup-flutter
         with:
@@ -193,9 +195,8 @@ jobs:
           path: build/sdk-install/
           if-no-files-found: warn
           retention-days: 7
-      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      - uses: ./.github/actions/setup-gradle
         with:
-          cache-provider: basic
           cache-read-only: true
       - uses: ./.github/actions/setup-flutter
         with:
