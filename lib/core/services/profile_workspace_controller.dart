@@ -741,6 +741,35 @@ class ProfileWorkspaceController extends ChangeNotifier {
   bool isProfileServed(String name) => !_unservedProfiles.contains(name);
   void _markProfileUnserved(String name) => _unservedProfiles.add(name);
   void _clearUnservedProfiles() => _unservedProfiles.clear();
+
+  /// Which profiles this instance may contact. Empty means every discovered
+  /// profile is allowed.
+  Set<String> get profileFilter =>
+      appPreferences.profilesShownFor(connection.id);
+  bool isProfileAllowed(String name) =>
+      profileFilter.isEmpty || profileFilter.contains(name);
+  Future<AppPreferenceSaveResult> setProfilesShown(Set<String> allowed) =>
+      appPreferences.setProfilesShown(connection.id, allowed);
+
+  /// Drops any profile the instance's filter excludes from a fan-out
+  /// discovery result. Explicit, single-profile actions (switching to or
+  /// opening a chat in a specific profile, e.g. from a notification) never
+  /// go through this - they address a profile by name directly, so a
+  /// filtered-out profile still opens on demand.
+  ProfileDiscovery _filterAllowedProfiles(ProfileDiscovery discovery) {
+    final allowed = profileFilter;
+    if (allowed.isEmpty) return discovery;
+    final kept = discovery.profiles
+        .where((profile) => allowed.contains(profile.name))
+        .toList();
+    if (kept.isEmpty) return discovery;
+    return ProfileDiscovery(
+      profiles: List.unmodifiable(kept),
+      currentName: discovery.currentName,
+      activeName: discovery.activeName,
+    );
+  }
+
   Map<String, String> _activityProfileErrors = const {};
   bool _activityLoading = false;
   bool get activityLoading => _activityLoading;
@@ -1076,7 +1105,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
       // this session cannot resume the retry storm that cache exists to
       // stop (see _markProfileUnserved).
       read: (method, params) async {
-        if (!isProfileServed('default')) {
+        if (!isProfileServed('default') || !isProfileAllowed('default')) {
           throw JsonRpcError(
             method,
             'Profile is not served',
@@ -1093,7 +1122,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
         }
       },
       command: (method, params) async {
-        if (!isProfileServed('default')) {
+        if (!isProfileServed('default') || !isProfileAllowed('default')) {
           throw JsonRpcError(
             method,
             'Profile is not served',
@@ -1681,7 +1710,9 @@ class ProfileWorkspaceController extends ChangeNotifier {
     _changed();
     final liveRefresh = refreshActivity(automatic: automatic);
     try {
-      final profiles = await _resource('default').gateway.discover();
+      final profiles = _filterAllowedProfiles(
+        await _resource('default').gateway.discover(),
+      );
       final cutoff = DateTime.now().millisecondsSinceEpoch / 1000 - 86400;
       final results = await Future.wait(
         profiles.profiles.map((profile) async {
@@ -2782,7 +2813,9 @@ class ProfileWorkspaceController extends ChangeNotifier {
       // discovery or the saved restart selection prevents opening a profile.
       _seedPendingOwners();
       // This temporary owner is used only for host-level discovery, not data.
-      final profiles = await _resource('default').gateway.discover();
+      final profiles = _filterAllowedProfiles(
+        await _resource('default').gateway.discover(),
+      );
       if (_closed || generation != _generation) return;
       _adoptDiscovery(profiles);
       await _recoverDeletedDrafts();
@@ -3107,7 +3140,11 @@ class ProfileWorkspaceController extends ChangeNotifier {
           target._projectSessionsError = 'The selected project is unavailable.';
         }
       }
-      _adoptDiscovery(profiles);
+      // The explicit target may be filtered out (e.g. opened on demand from
+      // a notification): validate it against the real, unfiltered roster
+      // above, but publish only the filtered view so chips/browsers do not
+      // un-hide every other profile just because this one was opened.
+      _adoptDiscovery(_filterAllowedProfiles(profiles));
       _current = target;
       target._loaded = true;
       target._offlineSnapshot = false;
@@ -3242,7 +3279,9 @@ class ProfileWorkspaceController extends ChangeNotifier {
   ) async {
     final generation = _detachedWorkGeneration;
     try {
-      final profiles = discovery ?? await source.gateway.discover();
+      final profiles = _filterAllowedProfiles(
+        discovery ?? await source.gateway.discover(),
+      );
       // Borrow the source socket. Passive observation must not open transport
       // or bypass the workspace's recovery backoff. Explicit refresh
       // and recovery establish it; an unavailable socket preserves uncertainty.
@@ -3377,7 +3416,9 @@ class ProfileWorkspaceController extends ChangeNotifier {
     _activityProfileErrors = const {};
     _changed();
     try {
-      final profiles = await _resource('default').gateway.discover();
+      final profiles = _filterAllowedProfiles(
+        await _resource('default').gateway.discover(),
+      );
       final activeResource = _resource(profiles.serverPreferred.name);
       // Recents can refresh as foreground recovery restores this same profile.
       // Borrow the owned recovery before reading live activity.
@@ -4993,7 +5034,10 @@ class ProfileWorkspaceController extends ChangeNotifier {
       }
       await resource.gateway.connect();
       if (!valid()) return false;
-      _adoptDiscovery(profiles);
+      // Validated against the real, unfiltered roster above; publish only
+      // the filtered view so opening a hidden profile's chat on demand does
+      // not un-hide every other profile in chips/browsers.
+      _adoptDiscovery(_filterAllowedProfiles(profiles));
       _current = resource;
       _error = null;
       _failedSwitchProfile = null;
@@ -6472,6 +6516,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
     _seedPendingOwners();
     final scopes = _unrestoredPending
         .map((key) => key.workspace)
+        .where((scope) => isProfileAllowed(scope.profileName))
         .toSet()
         .toList();
     final current = _current?.scope;
@@ -10382,7 +10427,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
           chat: chat._runtime.turnRevision,
     };
     try {
-      final profiles = await source.gateway.discover();
+      final profiles = _filterAllowedProfiles(await source.gateway.discover());
       unawaited(_refreshDetachedWork(source, discovery: profiles));
       if (_closed) return;
       final response = await source.gateway.call('session.active_list');
@@ -11647,7 +11692,10 @@ class ProfileWorkspaceController extends ChangeNotifier {
     _seedPendingOwners();
     // Pending owners borrow the same profile recovery as live conversations.
     // Its retry timer, diagnostics and status must cover the whole restoration.
-    final scopes = _unrestoredPending.map((key) => key.workspace).toSet();
+    final scopes = _unrestoredPending
+        .map((key) => key.workspace)
+        .where((scope) => isProfileAllowed(scope.profileName))
+        .toSet();
     await Future.wait([
       for (final scope in scopes) reconnect(_resource(scope.profileName).scope),
     ]);

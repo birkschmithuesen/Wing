@@ -1233,6 +1233,17 @@ class HomeScreenState extends State<HomeScreen> {
             onSaveIcon: existing == null
                 ? null
                 : (icon) => _saveConnectionIcon(existing, icon),
+            initialProfilesShown: existing == null
+                ? const {}
+                : widget.appPreferences.profilesShownFor(existing.id),
+            onSaveProfilesShown: existing == null
+                ? null
+                : (allowed) async {
+                    await widget.appPreferences.setProfilesShown(
+                      existing.id,
+                      allowed,
+                    );
+                  },
             onSave: (candidate) async {
               if (existing == null) {
                 return widget.connManager.saveConnection(

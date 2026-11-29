@@ -202,3 +202,9 @@ socket, but that read is cached from then on - a later visit, including a
 brand-new instance of this combined browser from returning to the list,
 reuses the cache and never reopens a socket for that profile's projects
 again.
+
+Fork (Wing Voice): an instance's "Profiles shown" setting
+([connections.md](connections.md)) filters the discovery this walk reads
+from, so a filtered-out profile never appears in this combined browser (or
+the above per-profile seeding/caching) at all - the same way it never
+reaches Recents or Activity either.
