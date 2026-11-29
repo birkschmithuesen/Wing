@@ -40,11 +40,11 @@ the README feature list current for every future change.
   code above 2518; this build's base 2548 passes and its arm64 split code is 25482 > 25182, so `pm install -r`
   upgrades it.
 - **Why:** stay upstream-compatible (fork strategy); card t_36b19a6c.
-- **Known open:** `test/administration_usage_test.dart` fails in CI ("analytics sections stay in place" x4 at 2.0
-  text scale, "initial failure is distinct from empty history and retries" x2, plus two "Binding has not yet been
-  initialized" errors). The file is unmodified by the fork; it comes from upstream `4df5593c`, and upstream's own
-  runs for `4df5593c` and `078a08f0` fail the same CI step. Inherited, not fixed here, not proven per-test (CI logs
-  were unreachable).
+- **Test fixes after the merge (no product change):** `administration_usage_test` now scrolls the lazily built
+  calendar loading placeholder into the built range before asserting on it at 2.0 text scale (upstream `4df5593c`
+  tests assume it is built); `wing_session_source_test` injects the test client identity loader (upstream
+  `session.create` loads the installed identity via a platform plugin); the non-chat media-key voice test no longer
+  uses `pumpAndSettle` against a screen with a running loading animation.
 - **Merge:** `45e219df` (follow-ups `4a728a8d`, `b7e21883`; not yet merged to `voice-offline`) · **Card:** t_36b19a6c
 
 ## 2026-11-28
