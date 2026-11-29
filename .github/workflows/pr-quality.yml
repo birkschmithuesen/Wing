@@ -276,7 +276,8 @@ jobs:
           if [ "${{ steps.test.outcome }}" != "success" ]; then
             evidence="$(ls -dt /tmp/wing-host-tests-* 2>/dev/null | head -1)"
             if [ -n "$evidence" ] && [ -f "$evidence/tests.jsonl" ]; then
-              grep -h '"type":"error"' "$evidence/tests.jsonl" | head -8 | cut -c1-900 | while IFS= read -r line; do printf '::error::TEST: %s\n' "$line"; done
+              grep -h '"type":"error"' "$evidence/tests.jsonl" | head -2 | cut -c1-900 | while IFS= read -r line; do printf '::error::TEST: %s\n' "$line"; done
+              jq -rs '(map(select(.type=="testStart")|{key:(.test.id|tostring),value:(.test.name+" @ "+(.test.url//""))})|from_entries) as $n | (map(select(.type=="error")|.testID)|unique) as $bad | ($bad[]|"NAME \(.): \($n[tostring] // "?")"), (map(select(.type=="print" and ((.testID) as $t|$bad|index($t)))|"PRINT \(.testID): \(.message[0:300]|gsub("\n";" | "))")|.[0:14][])' "$evidence/tests.jsonl" | head -7 | cut -c1-600 | while IFS= read -r line; do printf '::error::TESTINFO: %s\n' "$line"; done || true
               tail -n 20 "$evidence/tests.stderr" | while IFS= read -r line; do printf '::error::TEST-STDERR: %s\n' "$line"; done
             fi
           fi
