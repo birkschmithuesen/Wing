@@ -4,7 +4,6 @@ import '../models/profile_supervision.dart';
 import '../models/session_control.dart';
 import 'profile_workspace_controller.dart';
 import 'subagent_timeline_session.dart';
-import 'wing_bg_watch.dart';
 
 /// Captured supervision workflow; borrows canonical live facts and transport.
 /// One instance is shared by the current chat's goal, work and subagent views.
