@@ -19,6 +19,7 @@ import 'chat_runtime.dart';
 import 'chat_transcript_events.dart';
 import 'profile_gateway.dart';
 import 'transcript_reading.dart';
+import 'wing_bg_watch.dart';
 
 /// A child-only reading visit. Canonical resume mounts a read-only subscription; it
 /// never submits a prompt, changes the selected chat or claims child controls.
@@ -179,7 +180,10 @@ final class SubagentTimelineSession extends ChangeNotifier
                 liveAnswering ||
                 _refusalAwaitingHistory ||
                 !_available)) {
-          _timer = Timer(const Duration(seconds: 1), _update);
+          _timer = Timer(const Duration(seconds: 1), () {
+            WingBgWatch.instance.recordWakeup('SubagentSupervisionDetail');
+            unawaited(_update());
+          });
         }
       }
     }
@@ -233,7 +237,10 @@ final class SubagentTimelineSession extends ChangeNotifier
         } else if (_active &&
             _liveFailures < 3 &&
             (_running || liveAnswering || !_available && !_unavailable)) {
-          _liveTimer = Timer(const Duration(seconds: 1), _updateLive);
+          _liveTimer = Timer(const Duration(seconds: 1), () {
+            WingBgWatch.instance.recordWakeup('SubagentSupervisionDetail');
+            unawaited(_updateLive());
+          });
         }
       }
     }
