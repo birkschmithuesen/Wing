@@ -87,12 +87,11 @@ class ConnectionSetupSession extends ChangeNotifier {
     required Future<SavedConnection> Function(SavedConnection) onSave,
     required Future<void> Function(ConnectionIcon)? onSaveIcon,
     Set<String> initialProfilesShown = const {},
-    Future<void> Function(Set<String>)? onSaveProfilesShown,
+    this._onSaveProfilesShown,
     DateTime Function()? now,
   }) : _initialAccess = initialAccess,
        _saved = savedConnections,
        _onSaveIcon = onSaveIcon,
-       _onSaveProfilesShown = onSaveProfilesShown,
        _profilesShown = initialProfilesShown,
        _now = now ?? DateTime.now,
        _probe = ConnectionSetupProbe(createProbe: createProbe, now: now) {
