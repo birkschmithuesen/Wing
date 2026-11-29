@@ -277,7 +277,29 @@ jobs:
             evidence="$(ls -dt /tmp/wing-host-tests-* 2>/dev/null | head -1)"
             if [ -n "$evidence" ] && [ -f "$evidence/tests.jsonl" ]; then
               grep -h '"type":"error"' "$evidence/tests.jsonl" | head -2 | cut -c1-900 | while IFS= read -r line; do printf '::error::TEST: %s\n' "$line"; done
-              python3 tools/factory/ci_test_info.py "$evidence/tests.jsonl" | cut -c1-600 | while IFS= read -r line; do printf "::error::TESTINFO: %s\n" "$line"; done || true
+              cat > /tmp/ci_test_info.py <<'PYEOF'
+          import json, sys
+          n, pr, bad = {}, {}, []
+          for l in open(sys.argv[1], errors='replace'):
+              try:
+                  e = json.loads(l)
+              except ValueError:
+                  continue
+              t = e.get('type')
+              if t == 'testStart':
+                  n[e['test']['id']] = e['test']['name'] + ' @ ' + str(e['test'].get('url'))
+              elif t == 'error':
+                  if e['testID'] not in bad:
+                      bad.append(e['testID'])
+              elif t == 'print':
+                  pr.setdefault(e['testID'], []).append(e['message'])
+          o = []
+          for i in bad:
+              o.append('NAME %s: %s' % (i, n.get(i, '?')))
+              o += ['PRINT %s: %s' % (i, m[:300].replace(chr(10), ' | ')) for m in pr.get(i, [])[:2]]
+          print(chr(10).join(o[:7]))
+          PYEOF
+              python3 /tmp/ci_test_info.py "$evidence/tests.jsonl" | cut -c1-600 | while IFS= read -r line; do printf '::error::TESTINFO: %s\n' "$line"; done || true
               tail -n 20 "$evidence/tests.stderr" | while IFS= read -r line; do printf '::error::TEST-STDERR: %s\n' "$line"; done
             fi
           fi
