@@ -127,23 +127,25 @@ class _ProfileBackgroundWorkPanelState
               child: Text('No recurring work is configured for this chat.'),
             ),
           if (chat.sessionControlError case final error?)
-            _ErrorRow(
+            StudioRetryNotice(
               message: error,
+              busy: refreshing,
               onRetry: working ? null : _refreshSessionControl,
             ),
           if (chat.actionError case final error?)
             Align(alignment: Alignment.centerLeft, child: StudioError(error)),
           if (chat.sessionControlNotice case final notice?)
             Align(alignment: Alignment.centerLeft, child: Text(notice)),
-          Align(
-            alignment: Alignment.centerRight,
-            child: ActivityDetailAction(
-              onPressed: refreshing || chat.actionBusy ? null : _refresh,
-              busy: refreshing,
-              icon: Icons.refresh,
-              label: 'Refresh',
+          if (chat.sessionControlError == null)
+            Align(
+              alignment: Alignment.centerRight,
+              child: ActivityDetailAction(
+                onPressed: refreshing || chat.actionBusy ? null : _refresh,
+                busy: refreshing,
+                icon: Icons.refresh,
+                label: 'Refresh',
+              ),
             ),
-          ),
         ],
       );
     },
@@ -152,19 +154,53 @@ class _ProfileBackgroundWorkPanelState
 
 /// Borrowed process rows in the live-work dock. The workspace owns discovery
 /// and refresh lifetime; mounting a kept-alive page performs no I/O.
-class ProfileProcessPanel extends StatelessWidget {
+class ProfileProcessPanel extends StatefulWidget {
   const ProfileProcessPanel({super.key, required this.session});
   final ProfileSupervisionSession session;
 
   @override
+  State<ProfileProcessPanel> createState() => _ProfileProcessPanelState();
+}
+
+class _ProfileProcessPanelState extends State<ProfileProcessPanel> {
+  bool _retrying = false;
+
+  @override
+  void didUpdateWidget(ProfileProcessPanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.session, widget.session)) _retrying = false;
+  }
+
+  Future<void> _retry() async {
+    final session = widget.session;
+    if (_retrying || !session.active || session.state.processesLoading) return;
+    setState(() => _retrying = true);
+    try {
+      await session.refreshProcesses();
+    } finally {
+      if (mounted && identical(widget.session, session)) {
+        setState(() => _retrying = false);
+      }
+    }
+  }
+
+  @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: session,
+    listenable: widget.session,
     builder: (context, _) {
+      final session = widget.session;
       final state = session.state;
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (state.inlineProcessesError case final error?) StudioError(error),
+          if (state.inlineProcessesError case final error?)
+            StudioRetryNotice(
+              message: error,
+              busy: _retrying,
+              onRetry: session.active && !state.processesLoading
+                  ? _retry
+                  : null,
+            ),
           for (final process in state.processes)
             _ProcessTile(
               key: ValueKey(process.id),
@@ -462,26 +498,6 @@ class _ProcessTile extends StatelessWidget {
             ],
           ),
         ],
-      ),
-    ],
-  );
-}
-
-class _ErrorRow extends StatelessWidget {
-  final String message;
-  final Future<void> Function()? onRetry;
-
-  const _ErrorRow({required this.message, required this.onRetry});
-
-  @override
-  Widget build(BuildContext context) => Row(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      Expanded(child: StudioError(message)),
-      ActivityDetailAction(
-        label: 'Retry',
-        icon: Icons.refresh,
-        onPressed: onRetry,
       ),
     ],
   );

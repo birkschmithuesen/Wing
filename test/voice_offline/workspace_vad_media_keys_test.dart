@@ -156,7 +156,11 @@ void main() {
 
   testWidgets('a non-chat destination never holds media keys', (tester) async {
     await h.vadRoute();
-    await h.show(tester, destination: AppDestination.activity);
+    await h.show(
+      tester,
+      destination: AppDestination.activity,
+      settleFully: false,
+    );
     expect(h.device.mediaKeysCalls, isEmpty);
     await tester.pumpWidget(const SizedBox());
     await tester.pump();

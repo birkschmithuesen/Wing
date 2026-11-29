@@ -71,9 +71,11 @@ import 'core/widgets/wing_welcome.dart';
 import 'core/screens/app_settings_content.dart';
 import 'core/widgets/config_backup_card.dart';
 import 'core/widgets/config_backup_actions.dart';
+import 'core/services/diagnostic_export.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  initializeDiagnosticCapture();
   ProjectIconGlyphs.registerLicense();
   WingIcons.registerLicense();
   final dependencies = await createApplicationDependencies();
@@ -1233,6 +1235,17 @@ class HomeScreenState extends State<HomeScreen> {
             onSaveIcon: existing == null
                 ? null
                 : (icon) => _saveConnectionIcon(existing, icon),
+            initialProfilesShown: existing == null
+                ? const {}
+                : widget.appPreferences.profilesShownFor(existing.id),
+            onSaveProfilesShown: existing == null
+                ? null
+                : (allowed) async {
+                    await widget.appPreferences.setProfilesShown(
+                      existing.id,
+                      allowed,
+                    );
+                  },
             onSave: (candidate) async {
               if (existing == null) {
                 return widget.connManager.saveConnection(

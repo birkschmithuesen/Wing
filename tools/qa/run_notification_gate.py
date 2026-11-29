@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -117,6 +118,21 @@ def has_graphics_input_anr(report, input_timeout_at):
     return False
 
 
+def has_native_emulator_crash(output, attempt_started_at):
+    """Accept only this attempt's retired emulator SIGSEGV, before cleanup."""
+    report = output / 'emulator-lifecycle.json'
+    try:
+        if report.stat().st_mtime < attempt_started_at:
+            return False
+        lifecycle = json.loads(report.read_text())
+        return (isinstance(lifecycle, dict) and
+                type(lifecycle.get('pid')) is int and lifecycle['pid'] > 0 and
+                lifecycle.get('exit_before_cleanup') == -signal.SIGSEGV and
+                lifecycle.get('retirement_confirmed') is True)
+    except (OSError, ValueError):
+        return False
+
+
 def _graphics_input_trace(trace, input_timeout_at):
     # Only the ANR victim's first process dump is authoritative. Bugreports
     # can also contain graphics stacks for unrelated processes.
@@ -161,6 +177,22 @@ def prepare_owned_android(serial):
     if device(serial, 'shell', 'pm', 'list', 'packages',
               'com.tarkilhk.wing.notificationqa'):
         raise ValueError('Boot provisioning requires an AVD without the Wing fixture')
+    # HWUI chooses its renderer once per process. Restart the fresh Android
+    # framework so Launcher, SystemUI and future apps all use GLES, while
+    # preserving SurfaceFlinger's independent boot renderer.
+    device(serial, 'shell', 'su', '0', 'stop')
+    device(serial, 'shell', 'su', '0', 'setprop', 'sys.boot_completed', '0')
+    device(serial, 'shell', 'su', '0', 'setprop', 'debug.hwui.renderer', 'skiagl')
+    device(serial, 'shell', 'su', '0', 'start')
+    deadline = time.monotonic() + 150
+    while time.monotonic() < deadline:
+        if device(serial, 'shell', 'getprop', 'sys.boot_completed') == '1':
+            break
+        time.sleep(1)
+    else:
+        raise TimeoutError('Owned Android framework did not restart with GLES HWUI')
+    if device(serial, 'shell', 'getprop', 'debug.hwui.renderer') != 'skiagl':
+        raise RuntimeError('Owned Android must use GLES for app HWUI')
     launcher = device(serial, 'shell', 'cmd', 'package', 'resolve-activity',
                       '--brief', '-a', 'android.intent.action.MAIN',
                       '-c', 'android.intent.category.HOME').splitlines()[-1].split('/')[0]

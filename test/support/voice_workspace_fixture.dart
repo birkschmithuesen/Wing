@@ -127,6 +127,7 @@ class VoiceWorkspaceHarness {
     Brightness brightness = Brightness.light,
     double scale = 1,
     AppDestination destination = AppDestination.chats,
+    bool settleFully = true,
   }) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(320, 900);
@@ -152,7 +153,13 @@ class VoiceWorkspaceHarness {
         ),
       ),
     );
-    await tester.pumpAndSettle();
+    // Other destinations keep a loading animation running while the fixture
+    // answers nothing, so they cannot settle.
+    if (settleFully) {
+      await tester.pumpAndSettle();
+    } else {
+      await settle(tester);
+    }
   }
 
   Future<void> screenshot(WidgetTester tester, String name) async {

@@ -15,7 +15,14 @@ Feature ID: `outputs-and-viewers`.
 Choose Outputs in the conversation menu, use a file card preview eye, or tap an inline image. Copy, save or share supported results through their icon actions.
 Web-link rows in Outputs follow the destination saved under **App settings →
 Open links in**. An image viewer's **Open in browser** action opens the external browser.
-The same resource actions work inside Subagent activity, including nested child traces. Files and images belong to the displayed child chat; relative paths use that child's workspace.
+The same resource actions work inside Subagent activity, including nested child
+traces. Files and images use the child chat returned with the committed saved
+window; relative paths retain their exact spelling. A changed child retires the
+previous image, file and skill readers, including pending share/save delivery.
+Unavailable saved history admits no resource reads. See the
+[child transcript recipe](chat-activity.md#driving-it-with-wing-harnesses).
+
+PDF load failures offer a contained icon-only Retry with an accessible name. `test/pdf_preview_screen_test.dart` drives failure and retry; the existing viewer loading state spans the new attempt.
 
 ## Driving it with Wing harnesses
 

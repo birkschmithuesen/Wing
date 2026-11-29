@@ -93,6 +93,92 @@ class NativeExecution(unittest.TestCase):
             self.runner.run('complete', self.command(events()), expected=expected)
             self.assertTrue(self.runner.steps[-1]['passed'])
 
+    def test_scheduled_task_frames_use_dev_before_retirement_and_preserve_verdict(self):
+        target = 'scheduled_tasks_native_test.dart'
+        expected = next(iter(nightly.DIRECT_SUITES[target]))
+        real_popen = subprocess.Popen
+        for failed, export_error, has_frame in (
+                (False, False, True), (True, False, True),
+                (False, True, True), (True, True, True), (False, False, False)):
+            with self.subTest(failed=failed, export_error=export_error, has_frame=has_frame):
+                trace = []
+                output = self.output / f'{failed}-{export_error}-{has_frame}'
+                log = events(failed=failed).replace('owning outcome', expected)
+                if has_frame:
+                    log += '\n' + json.dumps({'type': 'print',
+                        'message': 'Journey frame: /data/user/0/dev/screen.png'})
+
+                @contextlib.contextmanager
+                def emulator():
+                    trace.append('boot')
+                    try:
+                        yield 'emulator-5562'
+                    finally:
+                        trace.append('retire')
+
+                def run_flutter(command, **kwargs):
+                    trace.append('test')
+                    self.assertIn('--dart-define=CAPTURE_JOURNEYS=true', command)
+                    self.assertIn('integration_test/' + target, command)
+                    return real_popen(self.command(log), **kwargs)
+
+                def export(command, **kwargs):
+                    trace.append('export')
+                    self.assertEqual(command, ['/owned/sdk/adb', '-s', 'emulator-5562',
+                        'exec-out', 'run-as', nightly.DEV, 'cat', '/data/user/0/dev/screen.png'])
+                    self.assertEqual(kwargs['timeout'], 25)
+                    self.assertTrue(kwargs['check'])
+                    if export_error:
+                        raise subprocess.CalledProcessError(1, command)
+                    kwargs['stdout'].write(b'frame bytes')
+
+                with patch.object(sys, 'argv', ['nightly', 'scheduled-tasks', '--output', str(output)]), \
+                     patch.dict(os.environ, {'GITHUB_ACTIONS': 'false'}), \
+                     patch.object(nightly.android, 'owned_emulator', side_effect=emulator), \
+                     patch.object(nightly.android, 'require_emulator'), \
+                     patch.object(nightly.android, 'adb_path', return_value='/owned/sdk/adb'), \
+                     patch.object(nightly, 'fingerprint', return_value='stable'), \
+                     patch.object(nightly.Runner, 'install'), \
+                     patch.object(nightly.Runner, 'capture_failure'), \
+                     patch.object(nightly.subprocess, 'Popen', side_effect=run_flutter), \
+                     patch.object(nightly.subprocess, 'run', side_effect=export), \
+                     contextlib.redirect_stdout(io.StringIO()), \
+                     contextlib.redirect_stderr(io.StringIO()):
+                    code = nightly.main()
+                passed = not failed and not export_error and has_frame
+                self.assertEqual(code, 0 if passed else 1)
+                self.assertEqual(trace, ['boot', 'test'] + (['export'] if has_frame else []) + ['retire'])
+                receipt = json.loads((output / 'scheduled-tasks/receipt.json').read_text())
+                step = receipt['steps'][-1]
+                self.assertEqual(receipt['passed'], passed)
+                self.assertEqual(step['passed'], passed)
+                self.assertEqual(step['failed'], [expected] if failed else [])
+                if failed:
+                    self.assertIn('scheduled_tasks_native_test failed;', receipt['error'])
+                if export_error or not has_frame:
+                    self.assertTrue(step['capture_errors'])
+                    self.assertEqual(step['frames'], [])
+                else:
+                    self.assertEqual(len(step['frames']), 1)
+                    self.assertEqual(Path(step['frames'][0]).read_bytes(), b'frame bytes')
+
+    def test_frame_export_error_cannot_replace_flutter_timeout(self):
+        self.runner.device = 'emulator-5562'
+
+        def timeout(name, command, **kwargs):
+            self.runner.steps.append({'name': name, 'passed': False})
+            (self.output / (name + '.log')).write_text('Journey frame: /tmp/failure.png\n')
+            raise TimeoutError('original execution deadline')
+
+        with patch.object(self.runner, 'run', side_effect=timeout), \
+             patch.object(nightly.android, 'adb_path', return_value='/owned/sdk/adb'), \
+             patch.object(nightly.subprocess, 'run', side_effect=OSError('export unavailable')):
+            with self.assertRaisesRegex(TimeoutError, 'original execution deadline'):
+                self.runner.flutter('scheduled_tasks_native_test.dart',
+                    nightly.DIRECT_SUITES['scheduled_tasks_native_test.dart'], capture_package=nightly.DEV)
+        self.assertFalse(self.runner.steps[-1]['passed'])
+        self.assertEqual(self.runner.steps[-1]['capture_errors'], ['export unavailable'])
+
     def test_skipped_failed_missing_empty_and_nonzero_cannot_pass(self):
         cases = [(events(skipped=True), 0), (events(failed=True), 0),
                  (events(omitted=True), 0), ('{"type":"done","success":true}', 0),
@@ -354,6 +440,7 @@ class Catalog(unittest.TestCase):
             runner.device = 'emulator-5562'
             for family in nightly.FAMILIES:
                 def run_suite(*args, **kwargs):
+                    runner.steps.append({'name': args[0], 'passed': True})
                     if family != 'administration' or 'checkpoint' not in kwargs:
                         return
                     for theme in ('dark', 'light'):
@@ -376,6 +463,7 @@ class Catalog(unittest.TestCase):
                 with self.subTest(family=family), \
                      patch.object(nightly.android, 'adb_path', return_value='/owned/sdk/adb'), \
                      patch.object(runner, 'run', side_effect=run_suite) as run, \
+                     patch.object(nightly, 'export_journey_frames'), \
                      patch.object(runner, 'adb', return_value=''), \
                      patch.object(runner, 'shell', side_effect=lambda *args:
                                   '123' if args[0] == 'pidof' else 'webview_devtools_remote_123'), \
@@ -433,7 +521,7 @@ class Catalog(unittest.TestCase):
                 self.assertEqual(nightly.android.OUTPUT, original_output)
                 capture.assert_called_once()
 
-    def test_ci_replays_only_a_current_graphics_input_stall_on_a_fresh_emulator(self):
+    def test_ci_replays_only_a_confirmed_emulator_failure_on_a_fresh_emulator(self):
         for scenario, expected_attempts, expected_code in (
             ('graphics', 2, 0),
             ('repeated stall', 2, 1),
@@ -443,17 +531,39 @@ class Catalog(unittest.TestCase):
             ('product assertion', 1, 1),
             ('retirement failed', 1, 1),
             ('local execution', 1, 1),
+            ('segfault', 2, 0),
+            ('segfault cleanup timeout', 2, 0),
+            ('repeated segfault', 2, 1),
+            ('local segfault', 1, 1),
+            ('stale segfault report', 1, 1),
+            ('unretired segfault', 1, 1),
+            ('assertion masked by cleanup', 1, 1),
+            ('foreign serial segfault', 1, 1),
+            ('screencap segfault', 2, 0),
+            ('uiautomator segfault', 2, 0),
+            ('uiautomator timeout', 1, 1),
+            ('source change segfault', 1, 1),
         ):
             with self.subTest(scenario=scenario), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
                 driver = root / 'driver.py'
-                action = 'screencap' if scenario == 'unrelated timeout' else 'input'
+                action = ('uiautomator' if scenario.startswith('uiautomator') else
+                          'screencap' if scenario in ('unrelated timeout', 'screencap segfault') else 'input')
                 failure = (
                     'raise AssertionError("wrong notification count")'
                     if scenario == 'product assertion' else
                     "raise subprocess.TimeoutExpired("
                     f"['adb', '-s', 'emulator-5562', 'shell', {action!r}, 'keyevent', '4'], 20)"
                 )
+                if scenario == 'segfault cleanup timeout':
+                    failure = ('try:\n    ' + failure + '\nfinally:\n'
+                               '    raise subprocess.TimeoutExpired('
+                               "['adb', '-s', 'emulator-5562', 'shell', 'settings'], 25)")
+                if scenario == 'assertion masked by cleanup':
+                    failure = ('try:\n    raise AssertionError("wrong notification count")\n'
+                               'finally:\n    ' + failure)
+                if scenario == 'foreign serial segfault':
+                    failure = failure.replace('emulator-5562', 'emulator-5554')
                 driver.write_text('import subprocess\n' + failure + '\n')
                 events = []
 
@@ -464,16 +574,29 @@ class Catalog(unittest.TestCase):
                         yield 'emulator-5562'
                     finally:
                         events.append('retire')
+                        if 'segfault' in scenario or scenario == 'assertion masked by cleanup':
+                            lifecycle = nightly.android.OUTPUT / 'emulator-lifecycle.json'
+                            lifecycle.write_text(json.dumps({
+                                'pid': 123,
+                                'exit_before_cleanup': -signal.SIGSEGV,
+                                'retirement_confirmed': scenario != 'unretired segfault',
+                            }))
+                            if scenario == 'stale segfault report':
+                                stale = time.time() - 60
+                                os.utime(lifecycle, (stale, stale))
                         if scenario == 'retirement failed':
                             raise RuntimeError('The ADB slot remained occupied')
 
                 def family(runner, *_):
-                    if events.count('boot') == 1 or scenario == 'repeated stall':
+                    if events.count('boot') == 1 or scenario in ('repeated stall', 'repeated segfault'):
                         runner.driver(str(driver))
                     else:
                         runner.steps.append({'name': 'native journey', 'passed': True})
 
                 def capture(runner):
+                    if ('segfault' in scenario or
+                            scenario in ('assertion masked by cleanup', 'uiautomator timeout')):
+                        return None
                     now = datetime.now(timezone.utc)
                     if scenario == 'stale trace':
                         now -= timedelta(minutes=5)
@@ -493,12 +616,13 @@ class Catalog(unittest.TestCase):
                         ))
                     return report
 
-                hosted = 'false' if scenario == 'local execution' else 'true'
+                hosted = 'false' if scenario in ('local execution', 'local segfault') else 'true'
                 with patch.dict(os.environ, {'GITHUB_ACTIONS': hosted}), \
                      patch.object(sys, 'argv', ['nightly', 'notification-counts', '--output', directory]), \
                      patch.object(nightly.android, 'owned_emulator', side_effect=emulator), \
                      patch.object(nightly.android, 'require_emulator'), \
-                     patch.object(nightly, 'fingerprint', return_value='stable'), \
+                     patch.object(nightly, 'fingerprint', return_value='stable',
+                                  side_effect=['before', 'after'] if scenario == 'source change segfault' else None), \
                      patch.object(nightly.Runner, 'family', family), \
                      patch.object(nightly.Runner, 'capture_failure', capture), \
                      contextlib.redirect_stdout(io.StringIO()), \
@@ -510,9 +634,73 @@ class Catalog(unittest.TestCase):
                 receipt = json.loads((output / 'receipt.json').read_text())
                 self.assertEqual(receipt['passed'], expected_code == 0)
                 if expected_attempts == 2:
-                    first = output / receipt['graphics_recovery']['first_receipt']
+                    first = output / receipt['emulator_recovery']['first_receipt']
                     self.assertFalse(json.loads(first.read_text())['passed'])
-                    self.assertTrue((output / 'failure-bugreport.zip').is_file())
+                    self.assertEqual(receipt['emulator_recovery']['reason'],
+                                     'native_sigsegv' if 'segfault' in scenario else 'graphics_input_anr')
+                    if 'segfault' not in scenario:
+                        self.assertTrue((output / 'failure-bugreport.zip').is_file())
+
+    def test_ci_recovers_crashes_during_boot_install_and_driver_device_loss(self):
+        for phase, crashed in ((phase, crashed) for phase in ('boot', 'install', 'driver')
+                               for crashed in (True, False)):
+            with self.subTest(phase=phase, crashed=crashed), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                adb = root / 'adb'
+                adb.write_text('#!/bin/sh\necho "error: device not found" >&2\nexit 1\n')
+                adb.chmod(0o755)
+                driver = root / 'driver.py'
+                driver.write_text(
+                    'import subprocess\n'
+                    f'subprocess.run([{str(adb)!r}, "-s", "emulator-5562", '
+                    '"shell", "cat", "/fixture-stage"], check=True)\n')
+                events = []
+
+                @contextlib.contextmanager
+                def emulator():
+                    events.append('boot')
+                    try:
+                        if phase == 'boot' and events.count('boot') == 1:
+                            raise TimeoutError('Android launcher did not become healthy before Wing installation')
+                        yield 'emulator-5562'
+                    finally:
+                        events.append('retire')
+                        (nightly.android.OUTPUT / 'emulator-lifecycle.json').write_text(json.dumps({
+                            'pid': 123, 'exit_before_cleanup': -signal.SIGSEGV if crashed else None,
+                            'retirement_confirmed': True,
+                        }))
+                        # Filesystem timestamps can lag wall time by one tick.
+                        stamp = time.time() + 1
+                        os.utime(nightly.android.OUTPUT / 'emulator-lifecycle.json', (stamp, stamp))
+
+                def family(runner, *_):
+                    if events.count('boot') == 1:
+                        if phase == 'install':
+                            runner.run('install', [str(adb), '-s', runner.device, 'install', 'fixture.apk'])
+                        else:
+                            runner.driver(str(driver))
+                    else:
+                        runner.steps.append({'name': 'native journey', 'passed': True})
+
+                with patch.dict(os.environ, {'GITHUB_ACTIONS': 'true'}), \
+                     patch.object(sys, 'argv', ['nightly', 'backup', '--output', directory]), \
+                     patch.object(nightly.android, 'owned_emulator', side_effect=emulator), \
+                     patch.object(nightly.android, 'require_emulator'), \
+                     patch.object(nightly, 'fingerprint', return_value='stable'), \
+                     patch.object(nightly.Runner, 'family', family), \
+                     patch.object(nightly.Runner, 'capture_failure'), \
+                     contextlib.redirect_stdout(io.StringIO()), \
+                     contextlib.redirect_stderr(io.StringIO()):
+                    self.assertEqual(nightly.main(), 0 if crashed else 1)
+                self.assertEqual(events, ['boot', 'retire'] * (2 if crashed else 1))
+                receipt = json.loads((root / 'backup/receipt.json').read_text())
+                self.assertEqual(receipt['passed'], crashed)
+                if not crashed:
+                    self.assertNotIn('emulator_recovery', receipt)
+                    continue
+                self.assertEqual(receipt['emulator_recovery']['reason'], 'native_sigsegv')
+                original = root / 'backup' / receipt['emulator_recovery']['first_receipt']
+                self.assertFalse(json.loads(original.read_text())['passed'])
 
     def test_source_change_invalidates_successful_steps(self):
         def successful(runner, *args):

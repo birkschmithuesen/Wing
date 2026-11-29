@@ -8,9 +8,21 @@ Feature ID: `connections`.
 
 - `connections.verify` — Check credentials, the gateway Webapp address and canonical chat authority in place. Check connection updates a permanent compact status area without scrolling or moving the fields and actions. The full-width Check connection action sits above compact result LEDs, with status descriptions for accessibility. The fixed header shows checking progress even while the keyboard closes; Next opens name/save only after success. Edits invalidate the previous check.
 - `connections.save` — Persist and reopen the selected connection.
+- **Remove instance** clears that instance’s alerts. Other saved instances keep their alerts.
 - Saved instance aliases appear in workspace and conversation headers as well as
   the instance picker. Renaming an instance updates a retained workspace without
   replacing its open chat, draft or connection.
+- `connections.profiles_shown` — Fork (Wing Voice): a per-instance "Profiles
+  shown" setting, edited from the connection setup screen's name/save card for
+  an already-saved instance (a brand-new instance has no stable id to key it
+  by): all discovered profiles, or a chosen list. Empty/unset means all
+  profiles; this is the default for every instance. With a chosen list, the
+  instance never opens a socket, requests credentials, or reads a list,
+  Recents entry or health/activity row for a profile outside it - not at cold
+  start, not later in the background - and profile chips, the bot list and
+  health alerts only ever show the allowed profiles. Opening an existing chat
+  in a hidden profile on demand (e.g. a notification tap) still works, and
+  leaving it again returns to the allowed view without un-hiding the others.
 - `connections.recover` — Recover temporary connection and conversation failures automatically, with retry delays capped at 30 seconds. Foreground return, network changes and Retry bypass the delay. Authentication or configuration failures remain actionable; setup can be cancelled safely.
 
 A failed HTTP GET gets one immediate transport retry before changing the shared
@@ -25,6 +37,10 @@ recovery indicator; an unresponsive socket follows normal recovery.
 ## How to get to it (user POV)
 
 Open connection setup at first launch or use Hermes instances to add or edit an instance. Use Next or swipe left/right between address, sign-in and name/save. Cards follow the swipe and settle into place; an unfinished swipe returns without changing the step. Next stays in a fixed footer. The normal phone layout fits on one screen, with scrolling retained for enlarged text and the keyboard. Check connection stays on sign-in with its results; Next or a forward swipe opens name/save after all checks pass. Completed results remain available across all three cards for five minutes from completion, unless connection details change. Returning within that window allows forward swipes without checking again. Save explicitly, or import a shared connection, then reopen it.
+
+For a recurring interruption, use **App settings → About → Diagnostic logs → Share**
+to export the retained connection timeline and Android network context. See
+[local diagnostics](app-preferences-backup.md) for contents and retention.
 
 ## Driving it with Wing harnesses
 
@@ -53,6 +69,17 @@ Opening that alert shows the same connection-details sheet as the status icon,
 for the captured instance. It does not switch the selected workspace.
 
 ## Gotchas
+
+Wing identifies itself to Hermes as a mobile client with its installed app version.
+It repeats that announcement on each connection, after the server greeting and
+before connected observers can send work. This descriptive label grants no access.
+The same identity accompanies new chats, including project and Bot Chats.
+
+Focused attribution and transport checks:
+
+```sh
+flutter test --no-pub test/wing_client_identity_test.dart test/approval_capability_transport_test.dart test/profile_live_contract_test.dart test/gateway_headers_transport_test.dart
+```
 
 A successful probe does not establish a saved connection. Reopen from Android secure storage. Cancelled or replaced setup must not acquire the next route.
 
@@ -229,6 +256,34 @@ is not separately verified by a device measurement in this same card - a
 follow-up install/measure card confirms it against the two numeric targets
 above (cold start socket count and the chat-switch badge).
 
+Fork (Wing Voice): all three fan-out fixes above still contact every
+discovered profile - cheaply, lazily or once-cached, but still every one of
+them. Card t_e3531631 found that for an instance that only ever uses one of
+several profiles configured on its Hermes host (a `default`/`checker`-style
+profile that exists but is never opened is exactly this case), that
+per-profile cost is itself the thing to remove, not shave further: a new
+per-instance "Profiles shown" setting (see `connections.profiles_shown`
+above) filters the single, shared `ProfileDiscovery` result at the point
+every one of these fan-outs reads it - cold start's own discovery and
+initial profile selection, Recents' and Activity's per-profile loops, and
+detached-work's roster scan - so a filtered-out profile's name never reaches
+any of them, the same way removing it from the server would. Durable
+pending-turn restoration (`_restorePendingBatched`/`_restorePending`, the one
+fan-out that is deliberately eager and global per the note above) is filtered
+the same way: a pending turn in a hidden profile stays untouched instead of
+reconnecting in the background, until the filter is lifted or that chat is
+opened directly. The shared-group "default" owner `GroupNotificationSession`
+reads and writes through (see the `onAttention`-driven activation in
+`profile_workspace_controller.dart`) is gated by the same filter, so limiting
+an instance to one profile also means it stops polling the group-notification
+owner if that owner's profile is not in the list. Explicit, single-profile
+actions - `switchProfile`, and the notification-open path
+(`_selectChatProfile`) - validate the target against the real, unfiltered
+server roster, never the filtered one, so opening an existing chat in a
+hidden profile on demand (e.g. a notification tap) still works; only the
+discovery view they publish back into the shared cache afterward is filtered,
+so doing so does not un-hide every other profile in chips/browsers.
+
 ```sh
 flutter test --no-pub test/profile_resume_freshness_test.dart test/profile_workspace_controller_test.dart test/profile_notification_recovery_test.dart test/profile_focus_recovery_test.dart test/profile_empty_history_test.dart test/workspace_connection_failure_test.dart test/server_connection_label_test.dart test/server_connection_status_test.dart test/connection_diagnostics_test.dart test/fork/resume_connection_burst_test.dart test/fork/visible_chat_resume_priority_test.dart test/fork/visible_chat_resume_bandwidth_test.dart
 ```
@@ -283,6 +338,14 @@ verifies the per-step resume timeline.
 `profile_empty_history_test.dart` verifies that an HTTP history failure remains
 visible and retryable while the live socket stays connected, and that an explicit
 history retry clears the limited status without starting chat recovery.
+`profile_workspace_controller_test.dart`'s "instance profile filter
+(t_e3531631)" group verifies the "Profiles shown" setting above: filtering to
+one profile contacts no other profile's socket, RPC or REST read, at cold
+start or through an explicit Recents/Activity refresh, even for one with a
+durable pending turn; an explicit "all profiles" selection is a no-op,
+matching the unfiltered fan-out order and restoration exactly; and opening a
+filtered-out profile's chat on demand still connects it, without un-hiding it
+in the published discovery list.
 
 A continuous backward swipe can cross both earlier setup cards. The chosen card stays visible after release; returning to the address retains completed results younger than five minutes and preserves entered fields. Navigation never extends that window; expired results require another check before advancing or saving. Leaving during a pending check still cancels it.
 
@@ -290,3 +353,8 @@ Transport outages use the existing Alerts presentation, so acknowledgement or
 snooze does not leave a duplicate outage banner in the workspace. The status
 indicator still opens connection details. A failure specific to opening a chat
 keeps local recovery beside the affected view.
+
+Saved access also identifies [cross-instance group members](bots.md). Replacing or
+removing that access retires pending peer work. Another saved connection with the
+same profile name cannot substitute for the member’s installation. Wing reads
+existing RoomLink capabilities; endpoint setup remains an operator task.

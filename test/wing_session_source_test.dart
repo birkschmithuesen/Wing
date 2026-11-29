@@ -3,6 +3,7 @@ import 'package:wing/core/models/hermes_profile.dart';
 import 'package:wing/core/models/session_visibility.dart';
 import 'package:wing/core/services/profiles_repository.dart';
 import 'package:wing/core/services/profile_gateway.dart';
+import 'support/wing_client_identity_fixture.dart';
 
 Map<String, dynamic> _ready(Map<String, dynamic> payload) => {
   'jsonrpc': '2.0',
@@ -13,6 +14,7 @@ Map<String, dynamic> _ready(Map<String, dynamic> payload) => {
 ProfileGateway _gateway(List<(String, Map<String, dynamic>)> calls) {
   final scope = WorkspaceScope(connectionId: 'host', profileName: 'a');
   return ProfileGateway(
+    loadClientIdentity: loadTestWingClientIdentity,
     scope: scope,
     discover: () async => ProfileDiscovery(
       profiles: [HermesProfile(name: 'a')],

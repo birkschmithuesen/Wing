@@ -683,6 +683,18 @@ class _ConnectionSetupScreenState extends State<ConnectionSetupScreen> {
     onSave: _session.setIcon,
   );
 
+  Future<void> _pickProfilesShown() async {
+    final selected = await showModalBottomSheet<Set<String>>(
+      context: context,
+      isScrollControlled: true,
+      builder: (_) => _ProfileFilterSheet(
+        profiles: _probe.profiles,
+        selected: _session.profilesShown,
+      ),
+    );
+    if (selected != null) await _session.setProfilesShown(selected);
+  }
+
   Widget _compactDestination() => Padding(
     padding: const EdgeInsets.only(bottom: 12),
     child: Row(
@@ -1012,6 +1024,25 @@ class _ConnectionSetupScreenState extends State<ConnectionSetupScreen> {
             onTap: _saving ? null : _pickIcon,
           ),
         ),
+        if (_session.canEditProfilesShown) ...[
+          const SizedBox(height: 16),
+          StudioButtonPress(
+            child: ListTile(
+              key: const Key('connection-profiles-shown'),
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.tune),
+              title: const Text('Profiles shown'),
+              subtitle: Text(
+                _session.profilesShown.isEmpty
+                    ? 'All profiles'
+                    : '${_session.profilesShown.length} selected',
+              ),
+              trailing: const Icon(Icons.chevron_right),
+              enabled: !_saving,
+              onTap: _saving ? null : _pickProfilesShown,
+            ),
+          ),
+        ],
         const SizedBox(height: 16),
         if (!_editing)
           Text(
@@ -1119,6 +1150,73 @@ class _CapabilityRow extends StatelessWidget {
         child: Text(label, style: Theme.of(context).textTheme.bodyMedium),
       ),
     ],
+  );
+}
+
+/// Lets the user show every discovered profile or restrict this instance to
+/// a chosen list. An empty selection on save means "all profiles".
+class _ProfileFilterSheet extends StatefulWidget {
+  const _ProfileFilterSheet({required this.profiles, required this.selected});
+  final List<String> profiles;
+  final Set<String> selected;
+
+  @override
+  State<_ProfileFilterSheet> createState() => _ProfileFilterSheetState();
+}
+
+class _ProfileFilterSheetState extends State<_ProfileFilterSheet> {
+  late bool _all = widget.selected.isEmpty;
+  late final Set<String> _chosen = Set.of(widget.selected);
+
+  @override
+  Widget build(BuildContext context) => SafeArea(
+    child: Padding(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            'Profiles shown',
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
+          const SizedBox(height: 8),
+          SwitchListTile(
+            key: const Key('profiles-shown-all'),
+            contentPadding: EdgeInsets.zero,
+            title: const Text('All profiles'),
+            value: _all,
+            onChanged: (value) => setState(() => _all = value),
+          ),
+          if (!_all)
+            for (final profile in widget.profiles)
+              CheckboxListTile(
+                key: Key('profiles-shown-$profile'),
+                contentPadding: EdgeInsets.zero,
+                title: Text(profile),
+                value: _chosen.contains(profile),
+                onChanged: (value) => setState(() {
+                  if (value ?? false) {
+                    _chosen.add(profile);
+                  } else {
+                    _chosen.remove(profile);
+                  }
+                }),
+              ),
+          const SizedBox(height: 8),
+          StudioFormActions(
+            onCancel: () => Navigator.of(context).pop(),
+            onConfirm: (_all || _chosen.isNotEmpty)
+                ? () => Navigator.of(
+                    context,
+                  ).pop(_all ? const <String>{} : _chosen)
+                : null,
+            confirmLabel: 'Save profiles shown',
+            confirmKey: const Key('profiles-shown-save'),
+          ),
+        ],
+      ),
+    ),
   );
 }
 

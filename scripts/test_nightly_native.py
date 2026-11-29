@@ -21,7 +21,7 @@ import urllib.request
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from scripts.test import fingerprint, stop_process_group  # noqa: E402
-from scripts.test_journeys import verdict  # noqa: E402
+from scripts.test_journeys import export_journey_frames, verdict  # noqa: E402
 from scripts.test_vanilla_hermes import cleanup_signals  # noqa: E402
 from scripts.test_native_bots import input_view_visible  # noqa: E402
 from tools.qa import run_notification_gate as android  # noqa: E402
@@ -30,6 +30,8 @@ from scripts.native_impact import FAMILIES, plan as impact_plan  # noqa: E402
 DEV = 'com.tarkilhk.wing.dev'
 QA = 'com.tarkilhk.wing.notificationqa'
 ADB_INPUT_TIMEOUT_EXIT = 75
+ADB_COMMAND_TIMEOUT_EXIT = 76
+ADB_COMMAND_FAILURE_EXIT = 77
 CLIPBOARD_DEFINES = ('--dart-define=HERMES_CLIPBOARD_DEVICE_TEST=true',)
 SLASH_DEFINES = ('--dart-define=SLASH_NATIVE_INPUT=true',)
 DIRECT_SUITES = {
@@ -86,6 +88,7 @@ class Runner:
         self.prepared = None
         self.steps = []
         self.input_timeout_at = None
+        self.adb_failure_at = None
         self.environment = dict(os.environ)
         self.environment.update({
             'ORG_GRADLE_PROJECT_notificationQa': 'false',
@@ -122,6 +125,9 @@ class Runner:
         else:
             step['passed'] = child.returncode == 0
         if not step['passed']:
+            if (len(command) > 3 and Path(command[0]).name == 'adb' and
+                    list(command[1:3]) == ['-s', self.device]):
+                self.adb_failure_at = time.time()
             print(log_path.read_text()[-16000:], file=sys.stderr)
             raise RuntimeError(name + ' failed; see ' + str(log_path))
         print('PASS ' + name, flush=True)
@@ -157,11 +163,24 @@ class Runner:
         self.shell('am', 'force-stop', package)
         self.shell('am', 'start', '-W', '-n', package + '/com.tarkilhk.wing.MainActivity')
 
-    def flutter(self, target, expected, *, defines=(), checkpoint=None):
-        self.run(Path(target).stem, [
-            'flutter', 'test', '--no-pub', '--no-uninstall', '-d', self.device,
-            '--reporter=json', 'integration_test/' + target, *defines,
-        ], expected=expected, checkpoint=checkpoint)
+    def flutter(self, target, expected, *, defines=(), checkpoint=None,
+                capture_package=None):
+        name = Path(target).stem
+        if capture_package is not None:
+            defines = (*defines, '--dart-define=CAPTURE_JOURNEYS=true')
+        try:
+            self.run(name, [
+                'flutter', 'test', '--no-pub', '--no-uninstall', '-d', self.device,
+                '--reporter=json', 'integration_test/' + target, *defines,
+            ], expected=expected, checkpoint=checkpoint)
+        finally:
+            if capture_package is not None:
+                export_journey_frames(self.device, capture_package,
+                                      self.output / (name + '.log'),
+                                      self.output / (name + '-frames'),
+                                      self.steps[-1], require_frames=True)
+        if capture_package is not None and not self.steps[-1]['passed']:
+            raise RuntimeError(name + ' frame export failed; see capture_errors in receipt')
 
     @contextmanager
     def forward(self, remote):
@@ -182,21 +201,31 @@ class Runner:
             'sys.argv = sys.argv[2:]\n'
             'try:\n'
             '    runpy.run_path(sys.argv[0], run_name="__main__")\n'
-            'except subprocess.TimeoutExpired as error:\n'
-            '    cmd = error.cmd\n'
-            '    if (isinstance(cmd, (tuple, list)) and len(cmd) > 5\n'
+            'except Exception as error:\n'
+            '    original, seen = error, set()\n'
+            '    while original.__context__ is not None and id(original) not in seen:\n'
+            '        seen.add(id(original))\n'
+            '        original = original.__context__\n'
+            '    cmd = original.cmd if isinstance(original, (subprocess.TimeoutExpired, subprocess.CalledProcessError)) else None\n'
+            '    if (isinstance(cmd, (tuple, list)) and len(cmd) > 3\n'
             '            and os.path.basename(cmd[0]) == "adb"\n'
-            '            and list(cmd[1:5]) == ["-s", serial, "shell", "input"]):\n'
+            '            and list(cmd[1:3]) == ["-s", serial]):\n'
             '        traceback.print_exc()\n'
-            f'        sys.exit({ADB_INPUT_TIMEOUT_EXIT})\n'
+            '        if isinstance(original, subprocess.CalledProcessError):\n'
+            f'            sys.exit({ADB_COMMAND_FAILURE_EXIT})\n'
+            f'        sys.exit({ADB_INPUT_TIMEOUT_EXIT} if list(cmd[3:5]) == ["shell", "input"]\n'
+            f'                 else {ADB_COMMAND_TIMEOUT_EXIT})\n'
             '    raise\n'
         )
         try:
             self.run(Path(script).stem, [sys.executable, '-c', trampoline,
                                        str(self.device), script, *map(str, args)], timeout=3000)
         except RuntimeError:
-            if self.steps[-1].get('exit_code') == ADB_INPUT_TIMEOUT_EXIT:
-                self.input_timeout_at = time.time()
+            code = self.steps[-1].get('exit_code')
+            if code in (ADB_INPUT_TIMEOUT_EXIT, ADB_COMMAND_TIMEOUT_EXIT, ADB_COMMAND_FAILURE_EXIT):
+                self.adb_failure_at = time.time()
+            if code == ADB_INPUT_TIMEOUT_EXIT:
+                self.input_timeout_at = self.adb_failure_at
             raise
 
     def wait_fixture(self, port):
@@ -296,7 +325,8 @@ class Runner:
                 if family == 'administration':
                     self.administration()
                 else:
-                    self.flutter(target, DIRECT_SUITES[target])
+                    self.flutter(target, DIRECT_SUITES[target],
+                                 capture_package=DEV if family == 'scheduled-tasks' else None)
             elif family in ('health-entry', 'transcript-expansion'):
                 # These entrypoints reuse complete host suites; all registered
                 # cases must finish, with no errors, skips or empty verdict.
@@ -518,17 +548,19 @@ def main():
     os.chdir(ROOT)
     output = args.output.resolve() / args.family
     receipt = run_family_attempt(args, output,
-                                 detect_graphics_stall=os.environ.get('GITHUB_ACTIONS') == 'true')
-    if receipt.get('graphics_input_stall') and not receipt.get('source_changed'):
-        recovery = Path(tempfile.mkdtemp(prefix='graphics-retry-', dir=output))
+                                 detect_emulator_failure=os.environ.get('GITHUB_ACTIONS') == 'true')
+    if receipt.get('emulator_failure') and not receipt.get('source_changed'):
+        recovery = Path(tempfile.mkdtemp(prefix='emulator-retry-', dir=output))
         first_receipt = recovery / 'first-attempt.json'
         (output / 'receipt.json').replace(first_receipt)
-        print('Android gfxstream input ANR; repeating the complete family on a fresh emulator.',
+        print(f"Android emulator failure ({receipt['emulator_failure']}); "
+              'repeating the complete family on a fresh emulator.',
               flush=True)
         retry = run_family_attempt(args, recovery)
         if retry['source_before'] != receipt['source_before']:
             retry.update(passed=False, source_changed=True)
-        retry['graphics_recovery'] = {
+        retry['emulator_recovery'] = {
+            'reason': receipt['emulator_failure'],
             'first_receipt': str(first_receipt.relative_to(output)),
             'retry_receipt': str((recovery / 'receipt.json').relative_to(output)),
         }
@@ -538,11 +570,13 @@ def main():
     return 0 if receipt['passed'] else 1
 
 
-def run_family_attempt(args, output, *, detect_graphics_stall=False):
+def run_family_attempt(args, output, *, detect_emulator_failure=False):
     output.mkdir(parents=True, exist_ok=True)
     previous_output = android.OUTPUT
     android.OUTPUT = output
     runner = Runner(output)
+    attempt_started_at = time.time()
+    boot_started = False
     receipt = {'family': args.family, 'passed': False, 'source_before': fingerprint(),
                'steps': runner.steps}
     try:
@@ -561,6 +595,7 @@ def run_family_attempt(args, output, *, detect_graphics_stall=False):
                 runner.family(args.family, args.hermes_source)
             else:
                 stalled = None
+                boot_started = True
                 with android.owned_emulator() as device:
                     runner.device = device
                     android.require_emulator(device)
@@ -569,18 +604,23 @@ def run_family_attempt(args, output, *, detect_graphics_stall=False):
                         runner.family(args.family, args.hermes_source)
                     except (Exception, KeyboardInterrupt) as error:
                         report = runner.capture_failure()
-                        if (not detect_graphics_stall or runner.input_timeout_at is None or
+                        if (not detect_emulator_failure or runner.input_timeout_at is None or
                                 isinstance(error, KeyboardInterrupt) or
                                 not android.has_graphics_input_anr(report, runner.input_timeout_at)):
                             raise
                         stalled = error
                 # Recovery is safe only after the first AVD has retired.
                 if stalled is not None:
-                    receipt['graphics_input_stall'] = True
+                    receipt['emulator_failure'] = 'graphics_input_anr'
                     raise stalled
         receipt['passed'] = bool(runner.steps) and all(step['passed'] for step in runner.steps)
     except (Exception, KeyboardInterrupt) as error:
         receipt['error'] = str(error) or type(error).__name__
+        if (detect_emulator_failure and
+                (runner.adb_failure_at is not None or (boot_started and runner.device is None)) and
+                not isinstance(error, KeyboardInterrupt) and
+                android.has_native_emulator_crash(output, attempt_started_at)):
+            receipt['emulator_failure'] = 'native_sigsegv'
     finally:
         android.OUTPUT = previous_output
         receipt['source_after'] = fingerprint()

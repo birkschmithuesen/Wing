@@ -37,6 +37,21 @@ class ProfileSubagentPanel extends StatefulWidget {
 }
 
 class _ProfileSubagentPanelState extends State<ProfileSubagentPanel> {
+  bool _retrying = false;
+
+  Future<void> _retry() async {
+    if (_retrying || widget.session.state.subagentsLoading) return;
+    final session = widget.session;
+    setState(() => _retrying = true);
+    try {
+      await _refresh();
+    } finally {
+      if (mounted && identical(widget.session, session)) {
+        setState(() => _retrying = false);
+      }
+    }
+  }
+
   @override
   void initState() {
     super.initState();
@@ -49,6 +64,7 @@ class _ProfileSubagentPanelState extends State<ProfileSubagentPanel> {
   @override
   void didUpdateWidget(ProfileSubagentPanel oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.session, widget.session)) _retrying = false;
     if (!widget.embedded &&
         !identical(oldWidget.session, widget.session) &&
         (widget.initiallyExpanded || widget.session.state.subagents.isEmpty)) {
@@ -101,20 +117,10 @@ class _ProfileSubagentPanelState extends State<ProfileSubagentPanel> {
             ),
           ),
         if (chat.subagentsError case final error?)
-          Row(
-            children: [
-              Expanded(
-                child: StudioError(
-                  widget.embedded ? '$error Reopen to retry.' : error,
-                ),
-              ),
-              if (!widget.embedded)
-                ActivityDetailAction(
-                  label: 'Retry',
-                  icon: Icons.refresh,
-                  onPressed: _refresh,
-                ),
-            ],
+          StudioRetryNotice(
+            message: error,
+            busy: _retrying,
+            onRetry: chat.subagentsLoading ? null : _retry,
           ),
         if (!chat.subagentsLoading &&
             chat.subagentsError == null &&
@@ -130,13 +136,14 @@ class _ProfileSubagentPanelState extends State<ProfileSubagentPanel> {
             unconfirmed: chat.unconfirmedSubagentIds.contains(activity.id),
             onTap: () => _openSubagent(activity.id),
           ),
-        if (!widget.embedded)
+        if (!widget.embedded && chat.subagentsError == null)
           Align(
             alignment: Alignment.centerRight,
             child: ActivityDetailAction(
               onPressed: chat.subagentsLoading ? null : _refresh,
               icon: Icons.refresh,
               label: 'Refresh',
+              busy: chat.subagentsLoading,
             ),
           ),
       ];
@@ -227,9 +234,7 @@ class _SubagentDetailSheetState extends State<_SubagentDetailSheet>
           curve: Curves.easeOut,
           padding: EdgeInsets.only(bottom: keyboardInset),
           child: FractionallySizedBox(
-            heightFactor: widget.session.timeline != null && keyboardInset > 0
-                ? 1
-                : 0.85,
+            heightFactor: keyboardInset > 0 ? 1 : 0.85,
             child: Padding(
               padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
               child: _withTimeline(
@@ -269,16 +274,6 @@ class _SubagentDetailSheetState extends State<_SubagentDetailSheet>
                                 '${current.isTerminal ? 'Last activity' : 'Current activity'}: $text',
                               ],
                             ),
-                        if (widget.session.timeline == null)
-                          _steeringControls(),
-                        if (widget.session.timeline == null &&
-                            widget.session.supportsTail)
-                          _tailBody(current),
-                        if (widget.session.timeline == null &&
-                            !widget.session.supportsTail)
-                          _recentActivity(current),
-                        if (widget.session.timeline == null)
-                          _statusFooter(current),
                         _SubagentMetadata(activity: current),
                       ],
                     ),
@@ -294,7 +289,6 @@ class _SubagentDetailSheetState extends State<_SubagentDetailSheet>
 
   Widget _withTimeline(GatewaySubagentActivity current, Widget details) {
     final timeline = widget.session.timeline;
-    if (timeline == null) return details;
     return LayoutBuilder(
       builder: (context, constraints) => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -474,91 +468,6 @@ class _SubagentDetailSheetState extends State<_SubagentDetailSheet>
       ],
     );
   }
-
-  Widget _recentActivity(GatewaySubagentActivity activity) =>
-      activity.recentActivity.isEmpty
-      ? const SizedBox.shrink()
-      : ActivityDetailSection(
-          copyable: false,
-          viewable: false,
-          block: ToolDetailBlock(
-            label: 'Recent activity',
-            text: activity.recentActivity.map(_recentActivityText).join('\n'),
-          ),
-        );
-
-  Widget _tailBody(GatewaySubagentActivity activity) {
-    final tail = widget.session.state.tail;
-    final readableTail = tail != null && tail.available && tail.text.isNotEmpty
-        ? tail
-        : widget.session.state.lastAvailableTail;
-    final messages = <String>[
-      if (widget.session.state.tailError == null) ...[
-        if (tail == null)
-          'Loading live output...'
-        else if (!tail.available)
-          activity.isTerminal
-              ? 'Live output is unavailable after completion.'
-              : 'Hermes has not provided a live transcript for this subagent.'
-        else if (tail.text.isEmpty)
-          'Waiting for transcript text...',
-      ],
-      if (readableTail != null &&
-          (widget.session.state.tailError != null ||
-              tail?.available != true ||
-              tail!.text.isEmpty))
-        'Showing the last received output.',
-      if (readableTail?.truncated == true)
-        'Showing the latest 16 KiB of live output.',
-    ];
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        if (readableTail != null)
-          ActivityDetailSection(
-            block: ToolDetailBlock(
-              label: 'Live output',
-              role: ToolDetailRole.output,
-              text: readableTail.text,
-              copyable: true,
-              format: ToolDetailFormat.source,
-            ),
-            facts: messages,
-            actions: _tailActions(),
-          )
-        else
-          ActivityDetailStatus(
-            label: 'Live output',
-            icon: Icons.notes_outlined,
-            contextFacts: messages,
-            actions: _tailActions(),
-          ),
-        if (widget.session.state.inlineTailError case final error?)
-          Padding(
-            padding: const EdgeInsets.all(WingSpacing.sm),
-            // The existing Alert owns announcement of the same read failure.
-            child: StudioError(error, announce: false),
-          ),
-        _recentActivity(activity),
-      ],
-    );
-  }
-
-  List<Widget> _tailActions() => [
-    ActivityDetailAction(
-      label: 'Refresh live output',
-      icon: Icons.refresh,
-      busy: widget.session.state.loadingTail,
-      onPressed: widget.session.refreshTail,
-    ),
-    if (widget.session.state.tailError != null &&
-        widget.session.state.tailFailures >= 3)
-      ActivityDetailAction(
-        label: 'Retry',
-        icon: Icons.refresh,
-        onPressed: widget.session.retryTail,
-      ),
-  ];
 }
 
 String _statusLabel(GatewaySubagentActivity activity, bool unconfirmed) {
@@ -584,15 +493,6 @@ String? _activityText(GatewaySubagentActivity activity) {
     return detail == null || detail == tool ? label : '$label · $detail';
   }
   return activity.detail;
-}
-
-String _recentActivityText(String line) {
-  if (!line.startsWith('Tool: ')) return line;
-  final value = line.substring(6);
-  final split = value.indexOf(' · ');
-  final name = split < 0 ? value : value.substring(0, split);
-  final caption = ToolCallPresentation.titleFor(name, completed: false);
-  return split < 0 ? caption : '$caption${value.substring(split)}';
 }
 
 class _SubagentRow extends StatelessWidget {

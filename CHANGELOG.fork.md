@@ -11,6 +11,111 @@ commit between that base and `origin/voice-offline` to date, newest first.
 See [AGENTS.md](AGENTS.md#fork-changelog) for the rule that keeps this file and
 the README feature list current for every future change.
 
+## 2026-11-29 (upstream merge)
+
+### Merged upstream main 078a08f0 (1.4.2)
+- **What:** merged tarkilhk/Wing upstream/main `078a08f0` (24 commits, version 1.4.2+2548) into the fork as a
+  real merge commit. Six files conflicted; none was taken wholesale from either side:
+  - `docs/features/notifications.md`: the route entry keeps our silence-marker sentence; the act entry takes
+    upstream's expanded review/sandbox wording.
+  - `docs/features/chat-activity.md`: respond and delegate take upstream; processes takes upstream's Retry wording
+    plus our sentence on detached/reaped processes and suppressing the alert for a chat that is not open.
+  - `lib/core/screens/profile_workspace_screen.dart` (5 hunks): route visibility goes through upstream's
+    `_syncRouteVisibility()` (which also syncs deliveries) while our voice hooks (`_voice.syncMediaKeys`,
+    `syncVadRoute`, `disposeCar`, `carActive`) stay; dispose runs both `disposeCar` and `_releaseDeliveries`;
+    the overflow menu keeps `car` and adds upstream's `account-usage`.
+  - `lib/core/services/profile_supervision_session.dart`: took upstream, which removed the subagent tail poller
+    (timeline-only detail). That dropped our `WingBgWatch` wakeup report with the removed timer, so
+    `lib/core/services/subagent_timeline_session.dart` now reports `WingBgWatch.instance.recordWakeup(
+    'SubagentSupervisionDetail')` from both 1 s poll re-arm timers (same label as before).
+  - `test/health_alerts_test.dart`: both tests kept (ghost process incident and `retainConnections`).
+  - `test/profile_combined_activity_test.dart`: the menu expectation lists both `car` and `account-usage`.
+  `profile_workspace_controller.dart` merged without a textual conflict; re-read afterwards, it still carries the
+  stale process alert fix (t_1f044762), the unserved-profile socket cache (t_6e3f8566, t_03f5043c, t_241cf7b0)
+  and the profile filter (t_e3531631); upstream's changes in it do not supersede them.
+- **Version:** versionName 1.4.2 from upstream (pubspec `1.4.2+2548`); applicationId/package
+  `com.tarkilhk.wing.voice` and signing unchanged. The floor lives inside upstream's own
+  `minimumInstalledVersionCode` guard in `android/app/build.gradle.kts`, raised from 2127 to 2518 (no second
+  check). The installed 25182-series build is base 2518 * 10 + arm64 ABI code 2, so the guard now requires a base
+  code above 2518; this build's base 2548 passes and its arm64 split code is 25482 > 25182, so `pm install -r`
+  upgrades it.
+- **Why:** stay upstream-compatible (fork strategy); card t_36b19a6c.
+- **Test fixes after the merge (no product change):** `administration_usage_test` now scrolls the lazily built
+  calendar loading placeholder into the built range before asserting on it at 2.0 text scale (upstream `4df5593c`
+  tests assume it is built); `wing_session_source_test` injects the test client identity loader (upstream
+  `session.create` loads the installed identity via a platform plugin); the non-chat media-key voice test no longer
+  uses `pumpAndSettle` against a screen with a running loading animation.
+- **Merge:** `45e219df` (follow-ups `4a728a8d`, `b7e21883`; not yet merged to `voice-offline`) · **Card:** t_36b19a6c
+
+## 2026-11-28
+
+### Wing can be limited to chosen profiles, with the selected one always initialized first
+- **What:** a new per-instance "Profiles shown" setting
+  (`AppPreferences.profilesShownFor`/`setProfilesShown`, keyed by
+  `connection.id`; empty set, the default, means every discovered profile).
+  `ProfileWorkspaceController._filterAllowedProfiles` applies it to the single
+  `ProfileDiscovery` result at every point a background fan-out consumes it:
+  cold start's own discovery and initial profile selection (`_initialize`),
+  Recents' per-profile loop (`_refreshRecents`), Activity's per-profile
+  ownership scan and its choice of which profile's socket to probe
+  (`refreshActivity`), and detached-work's roster scan (`_readDetachedWork`).
+  A filtered-out profile's name never reaches any of these, the same way
+  removing it from the server would - no socket, no credentials request, no
+  list/Recents/health read, not at cold start, not later in the background.
+  Durable pending-turn restoration (`_restorePendingBatched`/
+  `_restorePending`), the one fan-out that stays deliberately eager and
+  global across every served profile per the note below, is filtered the
+  same way: a pending turn in a hidden profile stays untouched instead of
+  reconnecting in the background, until the filter is lifted or that profile
+  is opened directly. The shared-group "default" owner
+  (`GroupNotificationSession`'s `read`/`command` closures, driven by
+  `onAttention`) is gated by the same filter via a new `isProfileAllowed`
+  check alongside the existing `isProfileServed` one, so limiting an instance
+  also stops it polling the group-notification owner when that owner's
+  profile is not in the list. Explicit, single-profile actions -
+  `switchProfile` and the notification-open path (`_selectChatProfile`) -
+  validate their target against the real, unfiltered server roster (so
+  opening a hidden profile's chat on demand, e.g. a notification tap, still
+  works), but now publish only the filtered view back into the shared
+  `_discovery` cache afterward, so doing so does not un-hide every other
+  profile in chips/browsers. Adds a "Profiles shown" row to the connection
+  setup screen's name/save card, for an already-saved instance only (a
+  brand-new instance has no stable id to key the setting by), opening a
+  simple all/chosen-list picker sheet (new `_ProfileFilterSheet` in
+  `connection_setup_screen.dart`).
+- **Why:** Birk's 2026-11-28 22:15 device measurement (build `43f3a2fe`)
+  found `workspace.initialized` firing 6.8s after
+  `workspace.initialization_started`, with 9 `ws.connect_started` events in
+  the first 30s across `default`/`checker`/`birk`/`cothinker`/
+  `cothinker-coach`/`flaeming`/`librarian` - several profiles Birk never
+  uses. Birk's decision: limiting Wing to his own profile is an acceptable
+  fix for that cost, rather than micro-optimising each fan-out path further
+  (card t_e3531631).
+- **Fork edits of upstream files:** `lib/core/services/app_preferences.dart`,
+  `lib/core/services/profile_workspace_controller.dart`,
+  `lib/core/services/connection_setup_session.dart`,
+  `lib/core/screens/connection_setup_screen.dart`, `lib/main.dart`.
+- **Tests:** `test/profile_workspace_controller_test.dart`, new group
+  "instance profile filter (t_e3531631)": "instance filtered to one profile
+  never contacts any other profile, not even one with a durable pending
+  turn, at cold start or in the background Recents/Activity fan-out" (a
+  rebuilt controller with `host.profiles = ['default', 'checker', 'birk',
+  'cothinker']`, a durable pending turn seeded for `checker`, and the filter
+  set to `{'birk'}`: `host.connectOrder == ['birk']` right after
+  `initialize()`, and `host.connectsByProfile.keys`/`host.calls`/
+  `host.reads` touch only `'birk'` after an explicit `refreshRecents()` +
+  `refreshActivity()`); "an explicit 'all profiles' filter is a no-op..."
+  (same setup with the filter set to `{}`: the selected profile still
+  connects first and a background profile with a durable pending turn still
+  restores lazily after it, exactly as with no filter configured); "a chat
+  in a filtered-out profile still opens on demand..." (`switchProfile` to the
+  hidden profile still connects it and succeeds, the published discovery
+  stays filtered, and switching back to the allowed profile still works).
+  Not run locally - this sandbox has no Flutter SDK (see
+  `tools/factory/ci-suite.sh`'s own comment); verification is via the real
+  CI run this branch's eventual merge triggers.
+- **Merge:** pending · **Card:** t_e3531631
+
 ## 2026-11-27
 
 ### A closed chat's "Process updates unavailable" alert no longer outlives the chat
