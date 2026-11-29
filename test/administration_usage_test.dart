@@ -156,6 +156,36 @@ void main() {
 
   final calendarLoading = find.byKey(const ValueKey('usage-calendar-loading'));
 
+  /// At enlarged text the calendar sits beyond the lazily built part of the
+  /// page list; scroll it into the built range (without settling, because the
+  /// loading sweep never settles) and return the page position.
+  Future<ScrollPosition> buildCalendarLoading(WidgetTester tester) async {
+    final position = tester
+        .state<ScrollableState>(
+          find
+              .descendant(
+                of: find.byType(ListView).first,
+                matching: find.byType(Scrollable),
+              )
+              .first,
+        )
+        .position;
+    position.jumpTo(0);
+    await tester.pump();
+    for (
+      var attempts = 0;
+      calendarLoading.evaluate().isEmpty && attempts < 30;
+      attempts++
+    ) {
+      position.jumpTo(
+        (position.pixels + 150).clamp(0, position.maxScrollExtent),
+      );
+      await tester.pump();
+    }
+    expect(calendarLoading, findsOneWidget);
+    return position;
+  }
+
   Future<ByteData> calendarFrame(WidgetTester tester) async {
     final boundary = tester.renderObject<RenderRepaintBoundary>(
       calendarLoading,
@@ -292,7 +322,8 @@ void main() {
             expect(find.text('Tokens'), findsWidgets);
             expect(find.byType(StudioLoading), findsOneWidget);
             expect(find.textContaining('Loading activity year'), findsNothing);
-            expect(calendarLoading, findsOneWidget);
+            (await buildCalendarLoading(tester)).jumpTo(0);
+            await tester.pump();
             final header = tester.getRect(
               find.byKey(const ValueKey('studio-loading-slot')),
             );
@@ -324,6 +355,7 @@ void main() {
             if (yearFirst) {
               expect(calendarLoading, findsNothing);
             } else {
+              final page = await buildCalendarLoading(tester);
               final first = await calendarFrame(tester);
               await tester.pump(const Duration(milliseconds: 700));
               final later = await calendarFrame(tester);
@@ -331,6 +363,8 @@ void main() {
                 later.buffer.asUint8List(),
                 isNot(first.buffer.asUint8List()),
               );
+              page.jumpTo(0);
+              await tester.pump();
               await snapshot(
                 tester,
                 'calendar-sweep-${brightness.name}-$scale',
@@ -480,12 +514,14 @@ void main() {
     fixture.override = (_, _, _, _) => pending.future;
     await show(tester, reducedMotion: true, settle: false);
     expect(find.byType(StudioLoading), findsOneWidget);
-    expect(calendarLoading, findsOneWidget);
+    final page = await buildCalendarLoading(tester);
     expect(tester.hasRunningAnimations, isFalse);
     final first = await calendarFrame(tester);
     await tester.pump(const Duration(milliseconds: 700));
     final later = await calendarFrame(tester);
     expect(later.buffer.asUint8List(), first.buffer.asUint8List());
+    page.jumpTo(0);
+    await tester.pump();
     final original = await sectionGeometry(tester);
     await tester.tap(find.text('30D'));
     await tester.pump();
@@ -899,7 +935,7 @@ void main() {
           await tester.tap(refresh);
           await tester.pump();
           await sectionGeometry(tester);
-          expect(calendarLoading, findsOneWidget);
+          await buildCalendarLoading(tester);
           retryYear.complete({'daily': []});
           await tester.pumpAndSettle();
           expect(calendarLoading, findsNothing);
