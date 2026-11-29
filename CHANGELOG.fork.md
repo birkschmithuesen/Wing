@@ -11,6 +11,42 @@ commit between that base and `origin/voice-offline` to date, newest first.
 See [AGENTS.md](AGENTS.md#fork-changelog) for the rule that keeps this file and
 the README feature list current for every future change.
 
+## 2026-11-29 (upstream merge)
+
+### Merged upstream main 078a08f0 (1.4.2)
+- **What:** merged tarkilhk/Wing upstream/main `078a08f0` (24 commits, version 1.4.2+2548) into the fork as a
+  real merge commit. Six files conflicted; none was taken wholesale from either side:
+  - `docs/features/notifications.md`: the route entry keeps our silence-marker sentence; the act entry takes
+    upstream's expanded review/sandbox wording.
+  - `docs/features/chat-activity.md`: respond and delegate take upstream; processes takes upstream's Retry wording
+    plus our sentence on detached/reaped processes and suppressing the alert for a chat that is not open.
+  - `lib/core/screens/profile_workspace_screen.dart` (5 hunks): route visibility goes through upstream's
+    `_syncRouteVisibility()` (which also syncs deliveries) while our voice hooks (`_voice.syncMediaKeys`,
+    `syncVadRoute`, `disposeCar`, `carActive`) stay; dispose runs both `disposeCar` and `_releaseDeliveries`;
+    the overflow menu keeps `car` and adds upstream's `account-usage`.
+  - `lib/core/services/profile_supervision_session.dart`: took upstream, which removed the subagent tail poller
+    (timeline-only detail). That dropped our `WingBgWatch` wakeup report with the removed timer, so
+    `lib/core/services/subagent_timeline_session.dart` now reports `WingBgWatch.instance.recordWakeup(
+    'SubagentSupervisionDetail')` from both 1 s poll re-arm timers (same label as before).
+  - `test/health_alerts_test.dart`: both tests kept (ghost process incident and `retainConnections`).
+  - `test/profile_combined_activity_test.dart`: the menu expectation lists both `car` and `account-usage`.
+  `profile_workspace_controller.dart` merged without a textual conflict; re-read afterwards, it still carries the
+  stale process alert fix (t_1f044762), the unserved-profile socket cache (t_6e3f8566, t_03f5043c, t_241cf7b0)
+  and the profile filter (t_e3531631); upstream's changes in it do not supersede them.
+- **Version:** versionName 1.4.2 from upstream (pubspec `1.4.2+2548`); applicationId/package
+  `com.tarkilhk.wing.voice` and signing unchanged. The floor lives inside upstream's own
+  `minimumInstalledVersionCode` guard in `android/app/build.gradle.kts`, raised from 2127 to 2518 (no second
+  check). The installed 25182-series build is base 2518 * 10 + arm64 ABI code 2, so the guard now requires a base
+  code above 2518; this build's base 2548 passes and its arm64 split code is 25482 > 25182, so `pm install -r`
+  upgrades it.
+- **Why:** stay upstream-compatible (fork strategy); card t_36b19a6c.
+- **Known open:** `test/administration_usage_test.dart` fails in CI ("analytics sections stay in place" x4 at 2.0
+  text scale, "initial failure is distinct from empty history and retries" x2, plus two "Binding has not yet been
+  initialized" errors). The file is unmodified by the fork; it comes from upstream `4df5593c`, and upstream's own
+  runs for `4df5593c` and `078a08f0` fail the same CI step. Inherited, not fixed here, not proven per-test (CI logs
+  were unreachable).
+- **Merge:** `45e219df` (follow-ups `4a728a8d`, `b7e21883`; not yet merged to `voice-offline`) · **Card:** t_36b19a6c
+
 ## 2026-11-28
 
 ### Wing can be limited to chosen profiles, with the selected one always initialized first
