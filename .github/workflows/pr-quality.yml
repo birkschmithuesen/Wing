@@ -296,8 +296,8 @@ jobs:
           o = []
           for i in bad:
               o.append('NAME %s: %s' % (i, n.get(i, '?')))
-              o += ['PRINT %s: %s' % (i, m[:300].replace(chr(10), ' | ')) for m in pr.get(i, [])[:2]]
-          print(chr(10).join(o[:7]))
+              o += ['PRINT %s: %s' % (i, m[:500].replace(chr(10), ' | ')) for m in pr.get(i, []) if '[WingConnection]' not in m][:5]
+          print(chr(10).join(o[:8]))
           PYEOF
               python3 /tmp/ci_test_info.py "$evidence/tests.jsonl" | cut -c1-600 | while IFS= read -r line; do printf '::error::TESTINFO: %s\n' "$line"; done || true
               tail -n 20 "$evidence/tests.stderr" | while IFS= read -r line; do printf '::error::TEST-STDERR: %s\n' "$line"; done
