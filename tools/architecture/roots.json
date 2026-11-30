@@ -8491,26 +8491,6 @@
       "provenance": "tracked"
     },
     {
-      "path": "evidence/t_9fa64f90-logcat-full-20261119-2022.txt",
-      "area": "evidence",
-      "provenance": "tracked"
-    },
-    {
-      "path": "evidence/t_9fa64f90-resume-logcat-20261119-2015.txt",
-      "area": "evidence",
-      "provenance": "tracked"
-    },
-    {
-      "path": "evidence/t_1dfb6c91-logcat-main-full-20261120-0838.txt",
-      "area": "evidence",
-      "provenance": "tracked"
-    },
-    {
-      "path": "evidence/t_1dfb6c91-wingconnection-20261120-0838.txt",
-      "area": "evidence",
-      "provenance": "tracked"
-    },
-    {
       "path": "fastlane/metadata/android/en-US/full_description.txt",
       "area": "fastlane",
       "provenance": "tracked"
@@ -13296,21 +13276,6 @@
       "provenance": "tracked"
     },
     {
-      "path": "test/fork/resume_connection_burst_test.dart",
-      "area": "test",
-      "provenance": "tracked"
-    },
-    {
-      "path": "test/fork/visible_chat_resume_bandwidth_test.dart",
-      "area": "test",
-      "provenance": "tracked"
-    },
-    {
-      "path": "test/fork/visible_chat_resume_priority_test.dart",
-      "area": "test",
-      "provenance": "tracked"
-    },
-    {
       "path": "test/form_confirmation_guard_test.dart",
       "area": "test",
       "provenance": "intentional-untracked"
@@ -15397,11 +15362,6 @@
     },
     {
       "path": "test/voice_offline/voice_offline_settings_test.dart",
-      "area": "test",
-      "provenance": "tracked"
-    },
-    {
-      "path": "test/voice_offline/workspace_background_listen_test.dart",
       "area": "test",
       "provenance": "tracked"
     },

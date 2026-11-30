@@ -228,7 +228,6 @@ class Host {
   Completer<void>? activeListDelay;
   int connectFailures = 0;
   Object? connectError;
-  final connectRefused = <String>{};
   Object? rosterFailure;
   Object? groupsListError;
   final refusedProfiles = <String, Object>{};
@@ -238,15 +237,9 @@ class Host {
   int disconnectCalls = 0;
   final connectsByProfile = <String, int>{};
   final disconnectsByProfile = <String, int>{};
-  final connectOrder = <String>[];
   int resumeFailures = 0;
   Completer<void>? resumeStarted;
   Completer<void>? resumeDelay;
-  // Fork (t_edbdd961): a per-call hook (unlike `resumeDelay`, which is
-  // single-use) so a test can hold specific `session.resume` calls open by
-  // profile/session id - e.g. to prove a busy background chat stuck
-  // resuming forever does not block the selected profile's visible chat.
-  Future<void> Function(String profile, String sessionId)? resumeHold;
   bool expireUnsubmittedResume = false;
   int sessionCreates = 0;
   String? createdCwdOverride;
@@ -375,7 +368,6 @@ class Host {
             };
           }
           connectCalls++;
-          connectOrder.add(name);
           connectsByProfile.update(
             name,
             (count) => count + 1,
@@ -383,9 +375,6 @@ class Host {
           );
         }
         await connectDelay?.future;
-        if (connectRefused.contains(name)) {
-          throw StateError('Connection refused for profile $name');
-        }
         if (connectError != null) throw connectError!;
         if (connectFailures > 0) {
           connectFailures--;
@@ -795,9 +784,6 @@ class Host {
           };
         }
         if (method == 'session.create' || method == 'session.resume') {
-          if (method == 'session.resume') {
-            await resumeHold?.call(name, params['session_id'] as String);
-          }
           if (method == 'session.create') sessionCreates++;
           final replacement = sessionCreates > 1;
           if (method == 'session.create' && replacement) {
@@ -4518,7 +4504,6 @@ void main() {
       'session_id': 'same',
       'profile': 'a',
       'display_projection': true,
-      'omit_messages': true,
     });
     expect(a.runtime.execution, ChatExecution.running);
   });
@@ -4896,20 +4881,10 @@ void main() {
     host.connectError = null;
     expect(controller.current, same(owner));
     expect(await owner.gateway.call('session.active_list'), {'sessions': []});
-    // 'b' never became current (the switch failed) and is left retrying in
-    // the background; the header must track only the selected 'a', which
-    // never stopped working, not 'b's own retry (t_1d748269).
-    expect(controller.connectionStatus.description, 'Connected');
-    expect(controller.connectionStatus.recoveryAttemptInProgress, isFalse);
-    final bConnectsBefore = host.connectsByProfile['b'] ?? 0;
+    expect(controller.connectionStatus.description, 'Reconnecting');
 
-    // Fork (t_15b221a3): acceptance item 4 of t_a8358240 - 'b' has no chat
-    // and no pending turn, so a resume must not fast-track its retry; it
-    // stays on its own backoff schedule instead of becoming part of a
-    // foreground-event fan-out.
     await controller.resumeConnection();
 
-    expect(host.connectsByProfile['b'], bConnectsBefore);
     expect(await owner.gateway.call('session.active_list'), {'sessions': []});
     expect(controller.connectionStatus.description, 'Connected');
   });
@@ -4951,39 +4926,28 @@ void main() {
     },
   );
 
-  test(
-    'retry leaves an interrupted activity-only profile on its own backoff',
-    () async {
-      final owner = controller.current!;
-      final background = controller.browserResource('b');
-      await background.gateway.connect();
-      expect(background.loaded, isFalse);
-      expect(background.chats, isEmpty);
-      host.resumeFailures = 1;
-      await expectLater(
-        background.gateway.resume('same'),
-        throwsA(isA<TimeoutException>()),
-      );
-      expect(controller.connectionStatus.liveAvailable('b'), isFalse);
-      expect(background.reconnectScheduled, isTrue);
+  test('retry recovers an interrupted activity-only profile', () async {
+    final owner = controller.current!;
+    final background = controller.browserResource('b');
+    await background.gateway.connect();
+    expect(background.loaded, isFalse);
+    expect(background.chats, isEmpty);
+    host.resumeFailures = 1;
+    await expectLater(
+      background.gateway.resume('same'),
+      throwsA(isA<TimeoutException>()),
+    );
+    expect(controller.connectionStatus.liveAvailable('b'), isFalse);
+    expect(background.reconnectScheduled, isTrue);
 
-      // Fork (t_15b221a3): acceptance item 4 of t_a8358240 - 'b' has no
-      // chat and no pending turn, so a resume must not fast-track its
-      // already scheduled backoff retry either; it keeps ticking down on
-      // its own, independent of this (or any other) foreground/
-      // network-restore event.
-      await controller.resumeConnection();
+    await controller.resumeConnection();
 
-      expect(
-        await owner.gateway.call('session.active_list'),
-        {'sessions': []},
-      );
-      expect(controller.connectionStatus.description, 'Connected');
-      expect(controller.current, same(owner));
-      expect(background.loaded, isFalse);
-      expect(background.reconnectScheduled, isTrue);
-    },
-  );
+    expect(await owner.gateway.call('session.active_list'), {'sessions': []});
+    expect(controller.connectionStatus.description, 'Connected');
+    expect(controller.current, same(owner));
+    expect(background.loaded, isFalse);
+    expect(background.reconnectScheduled, isFalse);
+  });
 
   test(
     'network loss includes a live profile whose list was never loaded',
@@ -5695,131 +5659,6 @@ void main() {
       expect(host.calls.where((call) => call.$2 == 'prompt.submit'), isEmpty);
     });
   }
-
-  test(
-    'cold start restores only the initially selected profile\'s queued '
-    'outbox; other profiles\' queued outbox is never auto-restored',
-    () async {
-      host.profiles = ['a', 'b', 'c'];
-      final connection = controller.connection;
-      controller.dispose();
-      final drafts = ComposerDraftStore(
-        preferences,
-        connectionIdentity: 'original-settings',
-      );
-      await drafts.write(
-        profileName: 'b',
-        sessionId: 'queued-b',
-        text: '',
-        attachments: const [],
-        queuedPrompts: [QueuedPromptDraft(text: 'queued for b')],
-      );
-      await drafts.write(
-        profileName: 'c',
-        sessionId: 'queued-c',
-        text: '',
-        attachments: const [],
-        queuedPrompts: [QueuedPromptDraft(text: 'queued for c')],
-      );
-      host.calls.clear();
-      host.connectsByProfile.clear();
-      controller = ProfileWorkspaceController(
-        connectionIdentity: 'original-settings',
-        access: ConnectionAccess(connection: connection, dashboardOAuth: null),
-        preferences: preferences,
-        appPreferences: appPreferences,
-        gatewayFactory: host.gateway,
-      );
-      await controller.initialize();
-      expect(controller.initialized, isTrue);
-      expect(controller.current?.scope.profileName, 'a');
-      expect(host.connectsByProfile.keys, ['a']);
-      expect(
-        (await drafts.read(profileName: 'b', sessionId: 'queued-b'))!
-            .queuedPrompts,
-        isNotEmpty,
-        reason: 'a profile the user never opened keeps its queued outbox '
-            'untouched instead of being restored eagerly',
-      );
-      // Switching to 'b' later connects it (ordinary profile navigation),
-      // but must not re-trigger the one-time outbox restore: that restore
-      // is scoped to the profile selected at cold start only, so it never
-      // races an in-flight draft operation on a later switch (CI run
-      // 45218741379 caught exactly that race when this ran unconditionally
-      // on every switchProfile/navigateProfile call instead).
-      expect(await controller.switchProfile('b'), isTrue);
-      expect(host.connectsByProfile['b'], greaterThanOrEqualTo(1));
-      expect(
-        (await drafts.read(profileName: 'b', sessionId: 'queued-b'))!
-            .queuedPrompts,
-        isNotEmpty,
-        reason: 'switching to b later does not re-trigger the one-time '
-            'cold-start outbox restore',
-      );
-      expect(
-        host.connectsByProfile.containsKey('c'),
-        isFalse,
-        reason: 'profile c was never opened, so it is never connected',
-      );
-      expect(
-        (await drafts.read(profileName: 'c', sessionId: 'queued-c'))!
-            .queuedPrompts,
-        isNotEmpty,
-        reason: 'profile c was never opened, so its queued outbox stays put',
-      );
-    },
-  );
-
-  test(
-    'a background profile\'s queued outbox refused during cold start does '
-    'not flip the connection unavailable while the selected profile stays '
-    'healthy',
-    () async {
-      host.profiles = ['a', 'b'];
-      final connection = controller.connection;
-      controller.dispose();
-      final drafts = ComposerDraftStore(
-        preferences,
-        connectionIdentity: 'original-settings',
-      );
-      await drafts.write(
-        profileName: 'b',
-        sessionId: 'queued-b',
-        text: '',
-        attachments: const [],
-        queuedPrompts: [QueuedPromptDraft(text: 'queued for b')],
-      );
-      host.connectRefused.add('b');
-      host.calls.clear();
-      host.connectsByProfile.clear();
-      controller = ProfileWorkspaceController(
-        connectionIdentity: 'original-settings',
-        access: ConnectionAccess(connection: connection, dashboardOAuth: null),
-        preferences: preferences,
-        appPreferences: appPreferences,
-        gatewayFactory: host.gateway,
-      );
-      final observed = <ConnectionAvailability>[];
-      controller.connectionStatus.addListener(
-        () => observed.add(controller.connectionStatus.transportAvailability),
-      );
-      await controller.initialize();
-      expect(controller.initialized, isTrue);
-      expect(controller.current?.scope.profileName, 'a');
-      expect(host.connectsByProfile.containsKey('b'), isFalse);
-      expect(
-        observed,
-        isNot(contains(ConnectionAvailability.unavailable)),
-        reason:
-            'profile b was never connected during cold start, so its '
-            'refusal cannot be observed by the Alerts surface yet',
-      );
-      expect(
-        controller.connectionStatus.transportAvailability,
-        isNot(ConnectionAvailability.unavailable),
-      );
-    },
-  );
 
   test(
     'stock batched clarification routes the unanswered question ID',

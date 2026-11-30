@@ -361,16 +361,6 @@ class ProfileWorkspaceData {
   final _deletedDraftCleanup =
       <String, ({List<DeletedDraftFile> files, Future<void>? writes})>{};
   List<Map<String, dynamic>> _projects = const [];
-  // A distinct cache from `_projects`, which `moveSessionToProject` and
-  // `selectProject` check a project's continued membership in by identity
-  // (`_projects.contains(project)`) - reassigning `_projects` on every
-  // incidental browserProjects call (e.g. _readProjectMembership's own
-  // re-read on every chat open) would silently invalidate an already
-  // captured project reference. `browsedProjects` only ever backs the
-  // combined Chats list's own cross-profile browse/filter/organize display
-  // for a profile that may not be live.
-  List<Map<String, dynamic>> _browsedProjects = const [];
-  bool _browsedProjectsLoaded = false;
   bool _creatingProject = false;
   String? _projectsError;
   Map<String, String?>? _projectMembership;
@@ -406,7 +396,6 @@ class ProfileWorkspaceData {
   Set<String> get deletedSessions => Set.unmodifiable(_deletedSessions);
   Set<String> get quarantinedSessions => Set.unmodifiable(_quarantinedSessions);
   List<Map<String, dynamic>> get projects => _projects;
-  List<Map<String, dynamic>> get browsedProjects => _browsedProjects;
   bool get creatingProject => _creatingProject;
   String? get projectsError => _projectsError;
   Map<String, ProfileChat> get chats => Map.unmodifiable(_chats);
@@ -431,8 +420,6 @@ class ProfileWorkspaceData {
 }
 
 enum _NotificationActivity { running, waiting, idle }
-
-enum _ChatResumeOutcome { resumed, skipped, aborted }
 
 class _NotificationSession {
   final ProfileChat chat;
@@ -637,20 +624,8 @@ class ProfileWorkspaceController extends ChangeNotifier {
   bool _pendingOwnersSeeded = false;
   ProfileDiscovery? _discovery;
   ProfileDiscovery? get discovery => _discovery;
-  ProfileWorkspaceData? _currentResource;
+  ProfileWorkspaceData? _current;
   ProfileWorkspaceData? get current => _current;
-  // Fork: `connectionStatus` is shared by every served profile under this
-  // connection (one gateway socket each). Keeping its focus in lockstep with
-  // `_current` is what lets `ServerConnectionStatus.phase`/
-  // `recoveryAttemptInProgress` ignore a background profile's own
-  // reconnect/failure instead of keeping the header orange or admission
-  // gates blocked until the last background profile settles (t_1d748269).
-  ProfileWorkspaceData? get _current => _currentResource;
-  set _current(ProfileWorkspaceData? value) {
-    if (identical(_currentResource, value)) return;
-    _currentResource = value;
-    connectionStatus.focusOwner(value?.scope.profileName);
-  }
   Future<void>? _workspaceRefreshFuture;
   bool get refreshingWorkspace => _workspaceRefreshFuture != null;
   int _readingRequestGeneration = 0;
@@ -1692,18 +1667,10 @@ class ProfileWorkspaceController extends ChangeNotifier {
           String? profileError;
           try {
             try {
-              // t_6e3f8566: Recents tags chats from every discovered
-              // profile, but must never open a per-profile socket just to
-              // do it. Only a profile that already has a live gateway (the
-              // selected/open one, or any other the user has an active
-              // chat in) gets its project tree read, through that existing
-              // socket; every other profile keeps its last-known tagging
-              // until the user actually opens it.
               final projects = await browserProjects(
                 profile.name,
                 sessionLimit: ProfileGateway.projectSessionScanLimit,
                 canRead: () => !_closed && generation == _recentsGeneration,
-                requireLive: true,
               );
               if (!_closed && generation == _recentsGeneration) {
                 resource._projects = _readonlyWorkspaceRows(projects);
@@ -2453,29 +2420,15 @@ class ProfileWorkspaceController extends ChangeNotifier {
   }
 
   /// Canonical browsing uses a connected reader, never an unopened chat socket.
-  ///
-  /// [requireLive] mirrors [browserProjects]'s flag: the combined Chats list
-  /// (`chat_browser_data.dart`) walks every discovered profile on each visit,
-  /// not just the one the user opened, and must never open a per-profile
-  /// socket just to check a profile the user has not opened (t_241cf7b0).
-  /// It throws unless that profile's own gateway is already live; the caller
-  /// catches that and keeps its last-known canonical chat instead.
   Future<ProfileCanonicalBotChat?> browserCanonicalBotChat(
     String name, {
     required bool Function() canRead,
-    bool requireLive = false,
   }) async {
     if (_closed || !canRead()) throw StateError('Browser is closed');
     if (!isProfileServed(name)) return null;
-    if (requireLive && !connectionStatus.liveAvailable(name)) {
-      throw StateError(
-        'Profile has no live socket to read the canonical bot chat from',
-      );
-    }
-    final resource = browserResource(name);
-    final reader = requireLive ? resource.gateway : _factory(resource.scope);
+    final reader = _factory(browserResource(name).scope);
     try {
-      if (!requireLive) await reader.connect();
+      await reader.connect();
       if (_closed || !canRead()) throw StateError('Browser is closed');
       return await reader.canonicalBotChat();
     } on JsonRpcError catch (error) {
@@ -2485,64 +2438,23 @@ class ProfileWorkspaceController extends ChangeNotifier {
       }
       rethrow;
     } finally {
-      if (!requireLive) reader.close();
+      reader.close();
     }
   }
 
   /// Project browsing uses short-lived readers, never the conversation socket.
   /// Bound the caller's concurrency instead of retaining a socket per profile.
-  ///
-  /// [requireLive] is for callers that read a profile's membership on the
-  /// assumption that profile's chat is already open and live - Recents'
-  /// passive tagging of every discovered profile's chats (t_6e3f8566) and
-  /// _readProjectMembership's read for the chat the user just opened
-  /// (t_03f5043c) - rather than an explicit, single-profile browse: it must
-  /// never open a per-profile socket for a profile the user has not opened.
-  /// Regardless of [requireLive], a profile with a project list already
-  /// cached from an earlier read (`resource.browsedProjects`,
-  /// `_browsedProjectsLoaded`, set below on every successful call, by any
-  /// caller) returns that cache without touching the network - this never
-  /// changes observable behaviour for those two callers, since they
-  /// already kept exactly that cached value on the exception they
-  /// otherwise catch. This deliberately uses a separate cache from
-  /// `resource.projects`/`_projects`, which `moveSessionToProject` and
-  /// `selectProject` check continued project membership in by identity;
-  /// reassigning that field here as a side effect of, say, a chat's own
-  /// incidental membership re-read would silently invalidate an already
-  /// captured project reference elsewhere.
-  ///
-  /// [seedIfMissing] is for the combined Chats list's own per-profile walk
-  /// (t_241cf7b0), which backs real cross-profile browse/filter/organize
-  /// functionality and cannot simply go without a profile's project data
-  /// forever the way Recents' or a chat's own project tagging can. A
-  /// profile with no live socket and nothing cached yet still seeds once
-  /// through a throwaway reader; because the result is cached here for
-  /// every later caller, including a brand-new `ChatBrowserData` instance,
-  /// that seed never repeats on a later visit (list -> chat -> list). It
-  /// throws, same as a plain [requireLive] caller, when `false`.
   Future<List<Map<String, dynamic>>> browserProjects(
     String name, {
     required int sessionLimit,
     required bool Function() canRead,
-    bool requireLive = false,
-    bool seedIfMissing = false,
   }) async {
     if (_closed || !canRead()) throw StateError('Browser is closed');
     final resource = browserResource(name);
     final generation = resource._projectMembershipGeneration;
-    final live = connectionStatus.liveAvailable(name);
-    if (requireLive && !live) {
-      if (resource._browsedProjectsLoaded) return resource._browsedProjects;
-      if (!seedIfMissing) {
-        throw StateError('Profile has no live socket to read projects from');
-      }
-    }
-    final reusesLiveSocket = requireLive && live;
-    final reader = reusesLiveSocket
-        ? resource.gateway
-        : _factory(resource.scope);
+    final reader = _factory(browserResource(name).scope);
     try {
-      if (!reusesLiveSocket) await reader.connect();
+      await reader.connect();
       if (_closed || !canRead()) throw StateError('Browser is closed');
       final result = await reader.call('projects.tree', {
         'preview_limit': 3,
@@ -2595,14 +2507,9 @@ class ProfileWorkspaceController extends ChangeNotifier {
           }
         }
       }
-      final saved = projects.where(ProfileGateway.isSavedProject).toList();
-      if (!_closed && canRead()) {
-        resource._browsedProjects = _readonlyWorkspaceRows(saved);
-        resource._browsedProjectsLoaded = true;
-      }
-      return saved;
+      return projects.where(ProfileGateway.isSavedProject).toList();
     } finally {
-      if (!reusesLiveSocket) reader.close();
+      reader.close();
     }
   }
 
@@ -2645,20 +2552,11 @@ class ProfileWorkspaceController extends ChangeNotifier {
           );
           if (resource._projectMembership == null ||
               resource._projectMembershipLimit < limit) {
-            // This resource's own chat was just opened successfully (the
-            // only caller is _loadChatProject, from _openSession), so its
-            // gateway is live - reuse it instead of a throwaway reader
-            // (t_03f5043c, sibling of t_6e3f8566's Recents fix). If the
-            // gateway drops live status between that open and this read
-            // (e.g. a reconnect raced in), requireLive throws; the catch in
-            // _loadChatProject turns that into "Project unavailable"
-            // rather than falling back to a throwaway socket.
             await browserProjects(
               resource.scope.profileName,
               sessionLimit: limit,
               canRead: () =>
                   !_closed && identical(_resources[resource.scope], resource),
-              requireLive: true,
             );
           }
           if (!_closed && generation == resource._projectMembershipGeneration) {
@@ -2684,26 +2582,6 @@ class ProfileWorkspaceController extends ChangeNotifier {
             chat.composer.observation.queue.isNotEmpty,
       ) ||
       connectionStatus.hasLiveObservation(resource.scope.profileName);
-
-  // Fork (t_15b221a3): _needsLiveRecovery also answers true for any profile
-  // merely visited once (`_loaded`) or ever connected
-  // (`hasLiveObservation`, which `ServerConnectionStatus` only forgets on
-  // `gateway.close()`), so it stays eligible forever. Driving a background
-  // resumeConnection batch off that predicate (t_b7f69683) still opens one
-  // gateway socket per served profile - acceptance item 4 of t_a8358240
-  // wants at most one socket per instance opened lazily, not merely batched.
-  // Only a resource with work the user is actually waiting on - an
-  // unrestored pending input, a turn still awaiting admission, or a queued
-  // follow-up - is "first real use"; everything else should stay
-  // disconnected until the user actually opens that profile again, which
-  // calls gateway.connect() itself (switchProfile/_selectChatProfile).
-  bool _needsEagerResumeRecovery(ProfileWorkspaceData resource) =>
-      _unrestoredPending.any((key) => key.workspace == resource.scope) ||
-      resource._chats.values.any(
-        (chat) =>
-            chat.runtime.blocksTurnAdmission ||
-            chat.composer.observation.queue.isNotEmpty,
-      );
 
   ProfileWorkspaceData _resource(String name) {
     final scope = WorkspaceScope(
@@ -2826,20 +2704,9 @@ class ProfileWorkspaceController extends ChangeNotifier {
     connectionStatus.endRecovery('initialization');
     _recoveringInitialization = false;
     _initializationAttempt = 0;
-    // Fork (t_341c53a1): a durable pending turn still blocking admission
-    // must resume even for a profile the user has not opened - Activity and
-    // the registry's cross-profile restore surface it for every served
-    // profile, not only the selected one (see
-    // `profile_live_activity_test.dart` "recovery resolves a title in a
-    // profile whose list is not loaded" and
-    // `profile_workspace_registry_test.dart` "process recreation restores
-    // only matching owners without resubmitting" - both need this to stay
-    // eager and global; an earlier version of this fix scoped it to the
-    // opened profile only and broke both). What this fixes is only the
-    // concurrency: `_restorePendingBatched` resumes the selected profile
-    // first and alone, then the rest in small batches, instead of one
-    // unbounded `Future.wait` opening every profile's socket at once.
-    await _restorePendingBatched();
+    await _restorePending();
+    if (_closed) return;
+    await _restoreWaitingOutboxes();
     if (_closed) return;
     if (generation == _generation && onAttention != null && _current != null) {
       await _groupNotifications.activate();
@@ -2957,45 +2824,14 @@ class ProfileWorkspaceController extends ChangeNotifier {
       _initializationAttempt = 0;
       await initialize();
     } else {
-      // Fork (t_1d748269): the selected profile resumes first and alone,
-      // not inside a batch with unrelated profiles. Batching by list order
-      // alone (the previous fix) could still seat the selected profile
-      // behind several others, keeping `current._recovering` - and so
-      // dictation/new-session admission - true for as long as those unload.
-      // The header is decoupled from background owners separately (see
-      // ServerConnectionStatus.focusOwner), so resuming the rest afterwards
-      // no longer affects it.
-      final current = _current;
-      if (current != null && _needsLiveRecovery(current)) {
-        await _resumeResource(current, networkChanged: networkChanged);
-      }
-      // Fork (t_15b221a3): acceptance item 4 of t_a8358240 wants at most one
-      // gateway socket per instance opened lazily, not merely a throttled
-      // batch of every served profile (t_b7f69683 still opened one socket
-      // per profile, just staggered in groups of 3). Only resume a
-      // background profile here if it has real pending work the user is
-      // waiting on; an idle, merely-visited profile stays disconnected and
-      // opens its own socket lazily on its next real use (switchProfile /
-      // openSession already call gateway.connect() themselves).
-      final resources = _resources.values
-          .where(
-            (resource) =>
-                !identical(resource, current) &&
-                _needsEagerResumeRecovery(resource),
-          )
-          .toList();
-      const batchSize = 3;
-      for (var offset = 0; offset < resources.length; offset += batchSize) {
-        await Future.wait(
-          resources
-              .skip(offset)
-              .take(batchSize)
-              .map(
-                (resource) =>
-                    _resumeResource(resource, networkChanged: networkChanged),
-              ),
-        );
-      }
+      await Future.wait(
+        _resources.values
+            .where(_needsLiveRecovery)
+            .map(
+              (resource) =>
+                  _resumeResource(resource, networkChanged: networkChanged),
+            ),
+      );
     }
   }
 
@@ -3131,31 +2967,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
         return false;
       }
       if (_initializing != null || _profileSelectionRepairRequired) {
-        // A `_profileSelectionRepairRequired` retry can re-enter this
-        // branch any number of times while `_finishInitialization` keeps
-        // declining (still not `_initialized`); only the one call that
-        // actually flips `_initialized` false -> true just completed the
-        // connection's genuine first initialization.
-        final wasInitialized = _initialized;
         await _finishInitialization(generation);
-        if (_closed || generation != _generation || _current != target) {
-          return false;
-        }
-        if (!wasInitialized && _initialized) {
-          // Fork (t_341c53a1): scoped to the profile this very
-          // initialization selected, instead of looping every discovered
-          // profile - that loop used to reconnect every profile with a
-          // queued outbox right after the selected one finished
-          // initializing, fanning a socket out to each of them at once.
-          // Deliberately gated on the one-time initialization transition,
-          // not on every `switchProfile`/`navigateProfile` call: an
-          // ordinary later profile switch must not race this restore
-          // against an in-flight draft operation on that same profile (CI
-          // run 45218741379 caught "expired unsubmitted runtime keeps its
-          // draft and project on replacement" losing its queued prompt to
-          // exactly that race when this ran unconditionally).
-          await _restoreWaitingOutboxesFor(target.scope.profileName);
-        }
       }
       if (_closed || generation != _generation || _current != target) {
         return false;
@@ -4065,17 +3877,11 @@ class ProfileWorkspaceController extends ChangeNotifier {
       _processWatchPolling = false;
     }
     if (_processWatchTarget != target) {
-      final previousChat = _processWatchTarget?.$1;
       _processWatchTimer?.cancel();
       _processWatchTimer = null;
       _processWatchRead = null;
       _processWatchPending = false;
       _processWatchTarget = target;
-      if (previousChat != null && previousChat != target?.$1) {
-        // Nobody watches this chat anymore; a failure reported while it was
-        // foreground must not linger as a ghost alert once it is not.
-        _clearProcessObservation(previousChat);
-      }
       if (target != null) _queueProcessWatch(Duration.zero);
     } else if (target != null &&
         _processWatchRead == null &&
@@ -4085,19 +3891,6 @@ class ProfileWorkspaceController extends ChangeNotifier {
         target.$1._processes.any((process) => process.isRunning)) {
       _queueProcessWatch(const Duration(seconds: 5), polling: true);
     }
-  }
-
-  void _clearProcessObservation(ProfileChat chat) {
-    reportOperationalError(
-      OperationalErrorObservation(
-        connectionIdentity: connectionIdentity,
-        profileName: chat.key.workspace.profileName,
-        operation:
-            'processes:${chat.key.workspace.profileName}:${chat.key.sessionId}',
-        title: 'Process updates unavailable',
-        error: null,
-      ),
-    );
   }
 
   // The foreground route is the only polling consumer. Events discover new
@@ -4234,7 +4027,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
         ),
       );
       return true;
-    } catch (error) {
+    } catch (_) {
       if (_processReadIsCurrent(resource, chat, runtime, before, generation)) {
         chat._processesError =
             'Background processes could not be refreshed. Retry.';
@@ -4243,12 +4036,6 @@ class ProfileWorkspaceController extends ChangeNotifier {
             !chat._explicitAutomaticProcessRead &&
             chat.currentProcesses.isNotEmpty;
         if (quiet) {
-          // A detached/reaped runtime is not live, and a chat the watcher no
-          // longer targets is not open; neither is a user-visible failure.
-          final stillOpen =
-              _processWatchTarget?.$1 == chat &&
-              _processWatchTarget?.$2 == runtime;
-          final suppressAlert = !stillOpen || _isDetachedRuntimeError(error);
           reportOperationalError(
             OperationalErrorObservation(
               connectionIdentity: connectionIdentity,
@@ -4256,7 +4043,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
               operation:
                   'processes:${chat.key.workspace.profileName}:${chat.key.sessionId}',
               title: 'Process updates unavailable',
-              error: suppressAlert ? null : chat._processesError,
+              error: chat._processesError,
             ),
           );
         }
@@ -4375,14 +4162,6 @@ class ProfileWorkspaceController extends ChangeNotifier {
       _processOwnerIsCurrent(resource, chat, runtime) &&
       identical(chat._processes, source) &&
       chat._processesReadGeneration == generation;
-
-  /// The gateway rejects `process.list` for a detached/reaped runtime with a
-  /// message containing this phrase (observed server-side; not present in
-  /// this repo). That rejection means "not live", never a reportable failure.
-  bool _isDetachedRuntimeError(Object error) {
-    final message = error is JsonRpcError ? error.message : error.toString();
-    return message.contains('detached/reaped');
-  }
 
   Future<void> refreshSessionControl(ProfileChat chat) async {
     final resource = _owned(chat);
@@ -5052,15 +4831,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
           if (reading != null || !isCurrentRequest()) return;
           reading = chat;
           chat._readingRefresh = token;
-          // A retained chat whose composer and history are already restored
-          // (the branch above requires both) is revealed instantly; the
-          // resume/history reconciliation that follows is a background
-          // refresh, not an opening the user should feel blocked by (voice
-          // dictation gates on runtime.opening, see admitsDictation). Only a
-          // chat that still needs to settle first is marked opening here.
-          if (chat.runtime.opening || chat.runtime.offline) {
-            chat._runtime.beginOpening();
-          }
+          chat._runtime.beginOpening();
           onReadingAvailable(chat);
           _changed();
         },
@@ -6431,61 +6202,27 @@ class ProfileWorkspaceController extends ChangeNotifier {
 
   Future<void> _restoreDraft(ProfileChat chat) => chat.composer.restore();
 
-  /// Fork (t_341c53a1): scoped to the one profile being opened (cold start's
-  /// selected profile, or any profile the user later switches to) instead of
-  /// looping every discovered profile - that loop used to reconnect every
-  /// profile with a queued outbox right after the selected profile finished
-  /// initializing, fanning a socket out to each of them at once.
-  Future<void> _restoreWaitingOutboxesFor(String profileName) async {
-    final waiting = _drafts
-        .summaries(profileName: profileName)
-        .where((draft) => draft.queuedCount > 0)
-        .toList();
-    if (waiting.isEmpty || _closed) return;
-    final resource = _resource(profileName);
-    for (final draft in waiting) {
-      if (resource.blocksSession(draft.sessionId)) continue;
-      final chat = resource._chats.putIfAbsent(
-        draft.sessionId,
-        () => _createChatRecord(
-          key: ProfileSessionKey(resource.scope, draft.sessionId),
-          runtimeId: draft.sessionId,
-          title: 'Chat',
-        ).._runtime.installOfflineReading(),
-      );
-      await _restoreDraft(chat);
-    }
-    if (!_closed) await _reconnect(resource);
-  }
-
-  /// Fork (t_341c53a1): a durable pending turn still blocking admission must
-  /// resume even for a profile the user has not opened - Activity and the
-  /// registry's cross-profile restore surface it for every served profile,
-  /// not only the selected one, so this stays eager and global (unlike
-  /// `_restoreWaitingOutboxesFor` above, a queued outbox prompt is purely
-  /// that profile's own composer state, so it is safe to restore lazily).
-  /// What changed from the old `_restorePending` is only the concurrency:
-  /// the selected profile resumes first and alone, then the rest resume in
-  /// small batches instead of one unbounded `Future.wait` opening every
-  /// profile's socket at once.
-  Future<void> _restorePendingBatched() async {
-    _seedPendingOwners();
-    final scopes = _unrestoredPending
-        .map((key) => key.workspace)
-        .toSet()
-        .toList();
-    final current = _current?.scope;
-    if (current != null && scopes.remove(current)) {
-      await reconnect(_resource(current.profileName).scope);
-      if (_closed) return;
-    }
-    const batchSize = 3;
-    for (var offset = 0; offset < scopes.length; offset += batchSize) {
-      await Future.wait([
-        for (final scope in scopes.skip(offset).take(batchSize))
-          reconnect(_resource(scope.profileName).scope),
-      ]);
-      if (_closed) return;
+  Future<void> _restoreWaitingOutboxes() async {
+    for (final profile in _discovery!.profiles) {
+      final waiting = _drafts
+          .summaries(profileName: profile.name)
+          .where((draft) => draft.queuedCount > 0)
+          .toList();
+      if (waiting.isEmpty || _closed) continue;
+      final resource = _resource(profile.name);
+      for (final draft in waiting) {
+        if (resource.blocksSession(draft.sessionId)) continue;
+        final chat = resource._chats.putIfAbsent(
+          draft.sessionId,
+          () => _createChatRecord(
+            key: ProfileSessionKey(resource.scope, draft.sessionId),
+            runtimeId: draft.sessionId,
+            title: 'Chat',
+          ).._runtime.installOfflineReading(),
+        );
+        await _restoreDraft(chat);
+      }
+      if (!_closed) await _reconnect(resource);
     }
   }
 
@@ -10886,112 +10623,6 @@ class ProfileWorkspaceController extends ChangeNotifier {
     return completion.future;
   }
 
-  /// Outcome of attempting to resume one retained chat during reconnect.
-  /// `aborted` means the whole reconnect attempt must stop immediately
-  /// (closed, or superseded by a newer call that set `_restartReconnect`);
-  /// `skipped` means this one chat's attempt was superseded or declined
-  /// (expired draft, missing session) and the rest of recovery continues;
-  /// `resumed` means it was applied and belongs in `resumedChats`.
-  Future<_ChatResumeOutcome> _resumeRetainedChat(
-    ProfileWorkspaceData resource,
-    ProfileChat chat, {
-    bool deferHistory = false,
-    void Function(Future<void> historyDone)? onDeferredHistory,
-  }) async {
-    final wasBusy = chat.runtime.blocksTurnAdmission;
-    final read = _captureResume(resource, chat);
-    Map<String, dynamic>? result;
-    try {
-      result = await resource.gateway.resume(chat._key.sessionId);
-    } on JsonRpcError catch (error) {
-      if (!read.owned() || !read.current()) {
-        return _ChatResumeOutcome.skipped;
-      }
-      if (_isDefinitivelyExpiredDraft(chat, error)) {
-        await _replaceExpiredDraftRuntime(resource, chat);
-        // Falls through: the replaced runtime still needs the refreshHistory
-        // below, exactly like a chat whose resume() succeeded.
-      } else if (_isMissingSessionResume(error) &&
-          chat.composer.observation.queue.isNotEmpty) {
-        chat._runtime.installOfflineReading();
-        chat._runtime.completeTurn(
-          failed: true,
-          cancelled: false,
-          error: null,
-        );
-        chat.composer.recordRuntimeFailure();
-        chat._runtime.reportError(
-          'This conversation is no longer available. Your unsent messages are kept.',
-        );
-        await chat.composer.saveWork();
-        return _ChatResumeOutcome.skipped;
-      } else {
-        rethrow;
-      }
-    } catch (_) {
-      if (!read.current()) return _ChatResumeOutcome.skipped;
-      rethrow;
-    }
-    if (_closed || resource._restartReconnect) {
-      return _ChatResumeOutcome.aborted;
-    }
-    if (!read.owned()) return _ChatResumeOutcome.skipped;
-    final applied = result != null && read.current();
-    if (applied) _hydrate(chat, result);
-    void finishRecovery() {
-      if (!chat.runtime.blocksTurnAdmission) chat.reading.updateStreaming('');
-      chat._runtime.recovered();
-      if (applied && wasBusy && !chat.runtime.blocksTurnAdmission) {
-        _notifyRecoveredResult(chat);
-      }
-    }
-    if (deferHistory) {
-      // refreshHistory's REST page is bounded in row count, but not in image
-      // bytes (t_0f45a26f) - the visible chat must admit a new turn the
-      // instant its tip-only `session.resume` lands, not after its
-      // transcript page finishes transferring. `recovered()` (turn
-      // admission) moves here, ahead of that transfer; the streaming
-      // placeholder clear and the recovered-turn notification stay gated on
-      // a *successful* history refresh, same as the non-deferred path below
-      // - clearing the placeholder or notifying from a result the chat has
-      // not actually loaded yet would show a gap or a stale summary. The
-      // caller still joins `historyDone` later so a genuine
-      // (non-superseded) failure keeps failing profile recovery exactly as
-      // it did when this was awaited inline below.
-      chat._runtime.recovered();
-      // Captured after `recovered()`, which itself changes the runtime's
-      // recovery field this capture tracks - otherwise `.current()` would
-      // read as superseded by this method's own call, not a genuinely
-      // newer one.
-      final continuation = _captureResume(resource, chat, startRead: false);
-      Future<void> historyDone() async {
-        try {
-          await refreshHistory(chat, propagateFailure: true);
-        } catch (_) {
-          if (!continuation.current()) return;
-          rethrow;
-        }
-        if (!continuation.current()) return;
-        finishRecovery();
-      }
-      onDeferredHistory?.call(historyDone());
-      return applied ? _ChatResumeOutcome.resumed : _ChatResumeOutcome.skipped;
-    }
-    final continuation = _captureResume(resource, chat, startRead: false);
-    try {
-      await refreshHistory(chat, propagateFailure: true);
-    } catch (_) {
-      if (!continuation.current()) return _ChatResumeOutcome.skipped;
-      rethrow;
-    }
-    if (_closed || resource._restartReconnect) {
-      return _ChatResumeOutcome.aborted;
-    }
-    if (!continuation.current()) return _ChatResumeOutcome.skipped;
-    finishRecovery();
-    return applied ? _ChatResumeOutcome.resumed : _ChatResumeOutcome.skipped;
-  }
-
   Future<void> _performReconnect(ProfileWorkspaceData resource) async {
     if (_closed) return;
     resource._reconnecting = true;
@@ -11008,43 +10639,9 @@ class ProfileWorkspaceController extends ChangeNotifier {
     _changed();
     var retry = false;
     final resumedChats = <ProfileChat>[];
-    // Fork (t_1d748269): gateway.connect() no-ops in well under a millisecond
-    // when the socket is already open, so a foreground resume with no
-    // ws.connect_started at all (Birk's 2026-11-19 10:30 repro) can still
-    // take 20-29 s - the time goes into the steps below instead. This
-    // per-step timeline is the diagnostic a future logcat capture needs to
-    // show exactly which one is slow; it never changes recovery behavior.
-    final stepTiming = Stopwatch()..start();
-    void logRecoveryStep(String step) {
-      logConnectionDiagnostic(
-        'workspace.recovery_step',
-        details: {
-          'connection': connection.id,
-          'profile': resource.scope.profileName,
-          'step': step,
-          'elapsed_ms': stepTiming.elapsedMilliseconds,
-        },
-      );
-    }
     try {
       await resource.gateway.connect();
       if (_closed || resource._restartReconnect) return;
-      logRecoveryStep('socket_connect');
-
-      // Fork (t_edbdd961): a device measurement showed the selected
-      // profile's own recovery taking ~58 s with several retained chats
-      // still busy from before backgrounding - the old single `for` loop
-      // below resumed every eligible chat serially, in map insertion order,
-      // and only cleared `connectionStatus`'s recovery flag (the signal the
-      // connection indicator's `ServerConnectionStatus.phase` reads) after
-      // the whole loop plus pending/journal/session-list work finished. The
-      // visible chat - the only one the user is actually looking at - could
-      // sit behind any number of other busy chats. It now resumes first and
-      // alone; the rest keep their own serial-safety per chat but run as a
-      // background, bounded-concurrency sweep.
-      final visible = resource.chat;
-      final background = <ProfileChat>[];
-      ProfileChat? visibleToResume;
       for (final chat in resource._chats.values.toList()) {
         if (resource.blocksSession(chat._key.sessionId) ||
             _unrestoredPending.contains(chat._key)) {
@@ -11055,75 +10652,58 @@ class ProfileWorkspaceController extends ChangeNotifier {
             chat.composer.observation.queue.isEmpty) {
           continue;
         }
-        if (identical(chat, visible)) {
-          visibleToResume = chat;
-        } else {
-          background.add(chat);
-        }
-      }
-
-      Future<void>? deferredVisibleHistory;
-      if (visibleToResume != null) {
-        final outcome = await _resumeRetainedChat(
-          resource,
-          visibleToResume,
-          deferHistory: true,
-          onDeferredHistory: (historyDone) =>
-              deferredVisibleHistory = historyDone,
-        );
-        if (outcome == _ChatResumeOutcome.aborted) return;
-        if (outcome == _ChatResumeOutcome.resumed) {
-          resumedChats.add(visibleToResume);
-        }
-      }
-      if (_closed || resource._restartReconnect) return;
-      logRecoveryStep('visible_chat_resumed');
-      // Only skip ahead of the rest of this profile's own recovery when
-      // there is actually something else to run concurrently in the
-      // background: the whole point is bounding how long *other* retained
-      // chats can hold up the indicator, not changing when recovery is
-      // signalled done for the common case of one retained chat (or none).
-      // A caller watching mid-recovery state for that common case - a
-      // chat deliberately held "opening" for its own resume, or a still
-      // unresolved pending draft with nothing else to retain - keeps
-      // seeing it exactly as before, through the unconditional
-      // `endRecovery` call once the whole pipeline below finishes.
-      if (background.isNotEmpty) {
-        // The socket (`ws.gateway_ready`) and the visible chat are both
-        // live; the rest of this profile's recovery continues below
-        // without holding the connection indicator on "Reconnecting"
-        // behind it.
-        connectionStatus.endRecovery(resource.scope.profileName);
-      }
-
-      const chatBatchSize = 3;
-      for (
-        var offset = 0;
-        offset < background.length;
-        offset += chatBatchSize
-      ) {
-        final batch = background.skip(offset).take(chatBatchSize).toList();
-        final outcomes = await Future.wait(
-          batch.map((chat) => _resumeRetainedChat(resource, chat)),
-        );
-        if (_closed || resource._restartReconnect) return;
-        for (var i = 0; i < batch.length; i++) {
-          if (outcomes[i] == _ChatResumeOutcome.aborted) return;
-          if (outcomes[i] == _ChatResumeOutcome.resumed) {
-            resumedChats.add(batch[i]);
+        final wasBusy = chat.runtime.blocksTurnAdmission;
+        final read = _captureResume(resource, chat);
+        Map<String, dynamic>? result;
+        try {
+          result = await resource.gateway.resume(chat._key.sessionId);
+        } on JsonRpcError catch (error) {
+          if (!read.owned() || !read.current()) continue;
+          if (_isDefinitivelyExpiredDraft(chat, error)) {
+            await _replaceExpiredDraftRuntime(resource, chat);
+          } else if (_isMissingSessionResume(error) &&
+              chat.composer.observation.queue.isNotEmpty) {
+            chat._runtime.installOfflineReading();
+            chat._runtime.completeTurn(
+              failed: true,
+              cancelled: false,
+              error: null,
+            );
+            chat.composer.recordRuntimeFailure();
+            chat._runtime.reportError(
+              'This conversation is no longer available. Your unsent messages are kept.',
+            );
+            await chat.composer.saveWork();
+            continue;
+          } else {
+            rethrow;
           }
+        } catch (_) {
+          if (!read.current()) continue;
+          rethrow;
         }
+        if (_closed || resource._restartReconnect) return;
+        if (!read.owned()) continue;
+        final applied = result != null && read.current();
+        if (applied) _hydrate(chat, result);
+        final continuation = _captureResume(resource, chat, startRead: false);
+        try {
+          await refreshHistory(chat, propagateFailure: true);
+        } catch (_) {
+          if (!continuation.current()) continue;
+          rethrow;
+        }
+        if (_closed || resource._restartReconnect) return;
+        if (!continuation.current()) continue;
+        if (!chat.runtime.blocksTurnAdmission) chat.reading.updateStreaming('');
+        chat._runtime.recovered();
+        if (applied && wasBusy && !chat.runtime.blocksTurnAdmission) {
+          _notifyRecoveredResult(chat);
+        }
+        if (applied) resumedChats.add(chat);
       }
-      logRecoveryStep('chats_resumed');
-      // Joins the visible chat's deferred history refresh (started back when
-      // `visible_chat_resumed` was logged, run concurrently with the
-      // background sweep above): a genuine failure still fails this whole
-      // reconnect attempt, same as when this refresh was awaited inline.
-      if (deferredVisibleHistory != null) await deferredVisibleHistory;
-      if (_closed || resource._restartReconnect) return;
       resumedChats.addAll(await _restorePendingForResource(resource));
       if (_closed || resource._restartReconnect) return;
-      logRecoveryStep('pending_restored');
       if (_unrestoredPending.any(
         (key) =>
             key.workspace == resource.scope &&
@@ -11136,10 +10716,8 @@ class ProfileWorkspaceController extends ChangeNotifier {
         );
       }
       await _journal();
-      logRecoveryStep('journaled');
       await _refreshSessions(resource);
       if (_closed || resource._restartReconnect) return;
-      logRecoveryStep('sessions_refreshed');
       logConnectionDiagnostic(
         'workspace.recovered',
         details: {
