@@ -4065,6 +4065,15 @@
       "selector": "main"
     },
     {
+      "id": "host-test-test/profile_filter_sheet_test.dart",
+      "kind": "host-test",
+      "path": "test/profile_filter_sheet_test.dart",
+      "purpose": "Explicit test/driver entry; environment flags and owned target prerequisites apply",
+      "source": "internal/docs/TESTING.md; test/profile_filter_sheet_test.dart",
+      "status": "supported",
+      "selector": "main"
+    },
+    {
       "id": "host-test-test/profile_focus_recovery_test.dart",
       "kind": "host-test",
       "path": "test/profile_focus_recovery_test.dart",
@@ -14079,6 +14088,11 @@
       "provenance": "intentional-untracked"
     },
     {
+      "path": "test/profile_filter_sheet_test.dart",
+      "area": "test",
+      "provenance": "tracked"
+    },
+    {
       "path": "test/profile_focus_recovery_test.dart",
       "area": "test",
       "provenance": "tracked"
@@ -18091,6 +18105,7 @@
         "test/profile_editor_sheet_test.dart",
         "test/profile_empty_history_test.dart",
         "test/profile_execution_activity_test.dart",
+        "test/profile_filter_sheet_test.dart",
         "test/profile_focus_recovery_test.dart",
         "test/profile_goal_panel_test.dart",
         "test/profile_history_search_test.dart",
@@ -19110,6 +19125,7 @@
         "test/profile_empty_history_test.dart",
         "test/profile_execution_activity_test.dart",
         "test/profile_fallback_edit_session_test.dart",
+        "test/profile_filter_sheet_test.dart",
         "test/profile_focus_recovery_test.dart",
         "test/profile_goal_panel_test.dart",
         "test/profile_history_search_test.dart",

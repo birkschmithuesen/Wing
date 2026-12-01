@@ -27,6 +27,18 @@ the README feature list current for every future change.
 - **Merge commit:** the `--no-ff` merge of this entry into `voice-offline` (card t_6923d069)
 - **Card:** t_3874d152
 
+### The "Profiles shown" sheet scrolls and keeps its actions reachable
+- **What:** fix to the profile filter (t_e3531631). The sheet's profile checkboxes now sit in a `Flexible`
+  `ListView` (key `profiles-shown-list`); the title, "All profiles" switch and the Save/Cancel actions
+  (`profiles-shown-save`) stay pinned outside the scroll area inside `SafeArea`. The sheet class is now public
+  (`ProfileFilterSheet`, `@visibleForTesting`) so it can be pumped directly; all keys are unchanged.
+  `test/profile_filter_sheet_test.dart` pumps 30 profiles on a 1080x2520 @ 420 dpi surface, selects one and taps
+  Save. It also scrolls to the last (off-screen) profile, selects it and saves, so a non-scrolling list fails
+  the test (t_74fa4ecb).
+- **Why:** with 24+ profiles the plain `Column` grew taller than the screen and did not scroll, so "Save profiles
+  shown" was off-screen and the setting could not be saved.
+- **Merge:** the `--no-ff` merge of branch `wt/t_74fa4ecb-r` into `voice-offline` (card t_d8783d77) · **Card:** t_df522c24
+
 ## 2026-11-29 (upstream merge)
 
 ### Merged upstream main 078a08f0 (1.4.2)
