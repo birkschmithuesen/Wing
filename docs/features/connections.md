@@ -340,7 +340,8 @@ visible and retryable while the live socket stays connected, and that an explici
 history retry clears the limited status without starting chat recovery.
 `profile_filter_sheet_test.dart` pins that the "Profiles shown" sheet scrolls its
 profile list while "Save profiles shown" stays pinned and tappable with 30
-profiles on a phone-sized surface;
+profiles on a phone-sized surface, and that the last (initially off-screen)
+profile is unreachable until scrolled, then selectable and saved;
 `profile_workspace_controller_test.dart`'s "instance profile filter
 (t_e3531631)" group verifies the "Profiles shown" setting above: filtering to
 one profile contacts no other profile's socket, RPC or REST read, at cold
