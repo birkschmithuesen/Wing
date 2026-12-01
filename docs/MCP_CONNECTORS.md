@@ -2,6 +2,11 @@
 
 Open **Hermes administration → Access and connectors → MCP connectors** for the selected connection and profile.
 
+The switch beside a connector saves its enabled state and reloads that
+profile’s MCP tools. The switch becomes available again after the reload and
+readback. To force an existing connection to rebuild its tools, turn the
+connector off, wait for the switch to become available, then turn it back on.
+
 ## Add a connector
 
 Remote services support browser sign-in, bearer tokens, no authentication or custom headers. Programs running on Hermes accept a command, one argument per line and optional environment credentials. Fields explain their format; custom-header values are sent exactly as entered, while bearer-token setup adds the authentication prefix.

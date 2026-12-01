@@ -33,6 +33,11 @@ the existing sign-in action still requires a supported configured connector.
 Refresh connectors reads configuration and cached status with visible progress.
 A status-read failure keeps the last cached observation with an unavailable notice.
 
+The enable switch saves the captured profile's connector setting and reloads
+its MCP tools before accepting another toggle. The header shows progress through
+the save, reload and readback. A reload failure reports the saved setting and
+allows recovery from the confirmed configuration.
+
 Open **Tool access** on a connector's detail page to inspect its tools. For a
 config-owned connector, use **All tools**
 to include current and future tools from the connector, or **Selected tools**

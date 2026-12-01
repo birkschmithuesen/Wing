@@ -960,10 +960,7 @@ class ProfileGateway {
       );
     }
     onDispatched();
-    if (sessionId != null) {
-      return call('reload.mcp', {'session_id': sessionId, 'confirm': confirm});
-    }
-    return _rpc('reload.mcp', {'confirm': confirm});
+    return call('reload.mcp', {'session_id': ?sessionId, 'confirm': confirm});
   }
 
   /// MCP uses stock RPC for raw OAuth/header/TLS creation and loopback sign-in.

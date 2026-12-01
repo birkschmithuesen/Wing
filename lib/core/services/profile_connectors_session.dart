@@ -232,8 +232,8 @@ class ProfileConnectorsSession extends ChangeNotifier {
           result['ok'] == true &&
           result['name'] == row.name &&
           result['enabled'] == enabled,
-      notice:
-          'Saved. Reconnect MCP tools to apply this change to existing chats.',
+      notice: 'Saved.',
+      reconcileAfterSave: true,
       verify: (rows) =>
           rows.where((r) => r.name == row.name).firstOrNull?.enabled == enabled,
     );
@@ -303,6 +303,7 @@ class ProfileConnectorsSession extends ChangeNotifier {
     String? notice,
     bool Function(List<ProfileConnector>)? verify,
     bool probe = false,
+    bool reconcileAfterSave = false,
   }) async {
     if (_disposed || !state.canMutate) return false;
     final generation = ++_generation;
@@ -359,6 +360,18 @@ class ProfileConnectorsSession extends ChangeNotifier {
       _notice = notice;
       _verified = false;
       _emit();
+      Object? reloadFailure;
+      if (reconcileAfterSave && active()) {
+        _phase = ConnectorPhase.reconnecting;
+        _emit();
+        try {
+          await _reloadMcp(profileName, active);
+        } catch (failure) {
+          reloadFailure = failure;
+        } finally {
+          _profile.server.connectorInventory.invalidate(profileName);
+        }
+      }
       if (!live()) return false;
       final rows = await _read();
       if (!live()) return false;
@@ -370,6 +383,12 @@ class ProfileConnectorsSession extends ChangeNotifier {
       _connectors = rows;
       _checked = true;
       _verified = true;
+      if (reloadFailure != null) {
+        _failureScope = ConnectorFailureScope.command;
+        _error = 'Saved. ${_reloadError(reloadFailure)}';
+        return false;
+      }
+      if (reconcileAfterSave) _notice = 'Saved. MCP tools reloaded.';
       return true;
     } catch (failure) {
       if (live()) {
@@ -410,6 +429,31 @@ class ProfileConnectorsSession extends ChangeNotifier {
     }
   }
 
+  Future<void> _reloadMcp(String profile, bool Function() active) async {
+    final result = await _profile.server
+        .gateway(profile)
+        .reloadMcp(confirm: true, canDispatch: active, onDispatched: () {});
+    if (result['status'] != 'reloaded') {
+      throw const AdministrationFailure(
+        'MCP tool reconnection could not be confirmed.',
+      );
+    }
+  }
+
+  String _reloadError(Object failure) => switch (failure) {
+    JsonRpcError(reason: 'request_timeout') || TimeoutException() =>
+      'MCP tool reconnection timed out. It may still be running on the server. Check connector status before retrying.',
+    JsonRpcError(reason: 'connection_closed') =>
+      'The connection closed before reconnection could be confirmed. Reconnect to the server and check connector status before retrying.',
+    JsonRpcError() => mcpErrorMessage(
+      failure.message,
+      summary: 'MCP tool reconnection failed.',
+    ),
+    AdministrationFailure() => failure.message,
+    _ =>
+      'MCP tool reconnection could not be confirmed. Check the server connection before retrying.',
+  };
+
   Future<void> reconnect(Future<bool> Function() confirm) async {
     if (_disposed || state.busy) return;
     final generation = ++_generation;
@@ -425,32 +469,12 @@ class ProfileConnectorsSession extends ChangeNotifier {
       _phase = ConnectorPhase.reconnecting;
       _emit();
       if (!active()) return;
-      // This is process-wide; default supplies transport, never profile scope.
-      final result = await _profile.server
-          .gateway('default')
-          .reloadMcp(confirm: true, canDispatch: active, onDispatched: () {});
-      if (result['status'] != 'reloaded') {
-        throw const AdministrationFailure(
-          'MCP tool reconnection could not be confirmed.',
-        );
-      }
+      await _reloadMcp('default', active);
       if (active()) _notice = 'MCP tools reconnected.';
     } catch (failure) {
       if (active()) {
         _failureScope = ConnectorFailureScope.command;
-        _error = switch (failure) {
-          JsonRpcError(reason: 'request_timeout') || TimeoutException() =>
-            'MCP tool reconnection timed out. It may still be running on the server. Check connector status before retrying.',
-          JsonRpcError(reason: 'connection_closed') =>
-            'The connection closed before reconnection could be confirmed. Reconnect to the server and check connector status before retrying.',
-          JsonRpcError() => mcpErrorMessage(
-            failure.message,
-            summary: 'MCP tool reconnection failed.',
-          ),
-          AdministrationFailure() => failure.message,
-          _ =>
-            'MCP tool reconnection could not be confirmed. Check the server connection before retrying.',
-        };
+        _error = _reloadError(failure);
       }
     } finally {
       _profile.server.release();

@@ -106,10 +106,13 @@ class _AdminConnectorsPageState extends State<AdminConnectorsPage> {
           return StudioPageLoading(
             active:
                 state.phase == ConnectorPhase.reading ||
+                state.phase == ConnectorPhase.saving ||
                 state.phase == ConnectorPhase.reconnecting,
-            label: state.phase == ConnectorPhase.reconnecting
-                ? 'Reconnecting MCP tools'
-                : 'Loading connectors',
+            label: switch (state.phase) {
+              ConnectorPhase.saving => 'Saving connector setting',
+              ConnectorPhase.reconnecting => 'Reconnecting MCP tools',
+              _ => 'Loading connectors',
+            },
             child: LayoutBuilder(
               builder: (context, constraints) => Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,

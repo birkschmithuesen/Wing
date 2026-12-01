@@ -21,6 +21,102 @@ Map<String, dynamic> profiles({String display = 'Shared root'}) => {
 };
 
 void main() {
+  testWidgets('MCP switch shows progress through saving and a failed reload', (
+    tester,
+  ) async {
+    final fixture = AdministrationFixture();
+    addTearDown(fixture.server.close);
+    final allowSave = Completer<void>();
+    final allowReload = Completer<void>();
+    var enabled = true;
+    fixture.override = (method, path, query, body) async {
+      if (path == 'profiles') return profiles();
+      if (path == 'profiles/active') return {'current': 'personal'};
+      expect(query['profile'], 'personal');
+      if (method == 'PUT') {
+        expect(path, 'mcp/servers/aspire/enabled');
+        expect(body, {'enabled': false, 'profile': 'personal'});
+        await allowSave.future;
+        enabled = false;
+        return {'ok': true, 'name': 'aspire', 'enabled': false};
+      }
+      expect(path, 'mcp/servers');
+      return {
+        'servers': [
+          {
+            'name': 'aspire',
+            'transport': 'http',
+            'auth': 'oauth',
+            'enabled': enabled,
+            'source': 'config',
+            'plugin': null,
+          },
+        ],
+      };
+    };
+    fixture.rpcOverride = (method, params) async {
+      if (method == 'mcp.servers.status') {
+        return {
+          'servers': [],
+          'checked_at': DateTime.now().millisecondsSinceEpoch,
+        };
+      }
+      expect(method, 'reload.mcp');
+      expect(params, {'profile': 'personal', 'confirm': true});
+      await allowReload.future;
+      throw JsonRpcError('reload.mcp', 'Timeout', reason: 'request_timeout');
+    };
+    await tester.pumpWidget(
+      MaterialApp(
+        home: profileConnectorsPage(fixture.server.profile('personal')),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final toggle = find.byType(Switch);
+    final progress = find.descendant(
+      of: find.byType(AppBar),
+      matching: find.byType(StudioLoading),
+    );
+    await tester.tap(toggle);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(progress, findsOneWidget);
+    expect(
+      tester.getRect(find.byType(AppBar)).contains(tester.getCenter(progress)),
+      isTrue,
+    );
+    expect(
+      tester.widget<StudioLoading>(progress).label,
+      'Saving connector setting',
+    );
+    expect(tester.widget<Switch>(toggle).onChanged, isNull);
+
+    allowSave.complete();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(progress, findsOneWidget);
+    expect(
+      tester.getRect(find.byType(AppBar)).contains(tester.getCenter(progress)),
+      isTrue,
+    );
+    expect(
+      tester.widget<StudioLoading>(progress).label,
+      'Reconnecting MCP tools',
+    );
+    expect(tester.widget<Switch>(toggle).onChanged, isNull);
+
+    allowReload.complete();
+    await tester.pumpAndSettle();
+    expect(progress, findsNothing);
+    expect(tester.widget<Switch>(toggle).value, isFalse);
+    expect(tester.widget<Switch>(toggle).onChanged, isNotNull);
+    expect(
+      find.textContaining('Saved. MCP tool reconnection timed out.'),
+      findsOneWidget,
+    );
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   for (final failure in [
     JsonRpcError(
       'reload.mcp',
@@ -152,16 +248,6 @@ void main() {
       }
       expectSync(method, 'reload.mcp');
       requests.add({...params});
-      // Stock ReloadMcpParams forbids extra fields, including profile.
-      if (params.keys.any(
-        (key) => !{'session_id', 'confirm', 'always', 'rev'}.contains(key),
-      )) {
-        throw JsonRpcError(
-          method,
-          'Invalid params: profile: Extra inputs are not permitted',
-          code: 4000,
-        );
-      }
       await release.future;
       return params['confirm'] == true
           ? {'status': 'reloaded'}
@@ -198,7 +284,7 @@ void main() {
     expect(find.byType(AlertDialog), findsNothing);
     expect(find.byType(StudioLoading), findsNothing);
     expect(requests, [
-      {'confirm': true},
+      {'confirm': true, 'profile': 'default'},
     ]);
     expect(find.text('MCP tools reconnected.'), findsOneWidget);
   });

@@ -100,6 +100,94 @@ void main() {
   );
 
   test(
+    'connector switches reconcile each saved state before admitting the next toggle',
+    () async {
+      final fixture = AdministrationFixture();
+      addTearDown(fixture.server.close);
+      final session = ProfileConnectorsSession(
+        fixture.server.profile('personal'),
+      );
+      addTearDown(session.dispose);
+      var enabled = true;
+      var running = true;
+      final entered = Completer<bool>();
+      final release = Completer<void>();
+      final writes = <bool>[];
+      final reconciled = <bool>[];
+      fixture.override = (method, path, query, body) async {
+        if (path == 'profiles') {
+          return {
+            'profiles': [
+              {'name': 'personal'},
+            ],
+          };
+        }
+        if (path == 'profiles/active') return {'current': 'personal'};
+        expect(query['profile'], 'personal');
+        if (method == 'GET' && path == 'mcp/servers') {
+          return {
+            'servers': [connector(enabled: enabled)],
+          };
+        }
+        expect((method, path), ('PUT', 'mcp/servers/docs/enabled'));
+        enabled = body!['enabled'] as bool;
+        writes.add(enabled);
+        return {'ok': true, 'name': 'docs', 'enabled': enabled};
+      };
+      fixture.rpcOverride = (method, params) async {
+        expect(params['profile'], 'personal');
+        if (method == 'mcp.servers.status') {
+          return {
+            'servers': [
+              {
+                'name': 'docs',
+                'transport': 'http',
+                'tools': running ? 5 : 0,
+                'connected': running,
+                'disabled': !running,
+                'status': running ? 'connected' : 'disabled',
+                'source': 'config',
+                'plugin': null,
+              },
+            ],
+            'checked_at': DateTime.now().millisecondsSinceEpoch,
+          };
+        }
+        expect(method, 'reload.mcp');
+        expect(params, {'profile': 'personal', 'confirm': true});
+        reconciled.add(enabled);
+        if (!entered.isCompleted) {
+          entered.complete(true);
+          await release.future;
+        }
+        running = enabled;
+        return {'status': 'reloaded'};
+      };
+      await session.refresh();
+      final original = session.state.connectors.single;
+      final off = session.toggle(original, false);
+      expect(
+        await Future.any([entered.future, off.then((_) => false)]),
+        isTrue,
+      );
+      expect(session.state.busy, isTrue);
+      expect(writes, [false]);
+      await session.toggle(original, true);
+      expect(writes, [false]);
+      release.complete();
+      await off;
+      expect(running, isFalse);
+      expect(session.state.connectors.single.enabled, isFalse);
+
+      await session.toggle(session.state.connectors.single, true);
+      expect(writes, [false, true]);
+      expect(reconciled, [false, true]);
+      expect(running, isTrue);
+      expect(session.state.error, isNull);
+    },
+  );
+
+  test(
     'enable ACK survives malformed readback and never authorizes duplicate delivery',
     () async {
       final fixture = AdministrationFixture();
