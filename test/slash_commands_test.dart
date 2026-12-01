@@ -1952,45 +1952,64 @@ void main() {
     },
   );
 
-  test(
-    'MCP reload asks for stock confirmation and reloads the captured chat',
-    () async {
-      host.readCatalog = (profile) async => {
-        ...host.catalog(profile),
-        'commands': {
-          '/reload': {'desktop': 'advanced'},
-        },
-      };
+  testWidgets(
+    'MCP reload closes suggestions and visibly acknowledges confirmation',
+    (tester) async {
+      host.warning =
+          'slash command /plan unavailable because the name is taken';
       host.respond = (method, params) async {
+        if (method == 'complete.slash') {
+          return {
+            'items': [],
+            'replace_from': (params['text'] as String).runes.length,
+          };
+        }
         expect(method, 'reload.mcp');
         return params['confirm'] == true
-            ? {
-                'status': 'reloaded',
-                'message': 'MCP tools changed for the next turn.',
-              }
+            ? {'status': 'reloaded', 'message': 'MCP servers reconciled.'}
             : {
                 'status': 'confirm_required',
-                'message': 'Reloading MCP refreshes this profile.',
+                'message':
+                    'Reloading MCP refreshes every chat of this profile.',
               };
       };
-      chat.composer.editText('/reload mcp');
-      await controller.send(chat);
-
-      expect(chat.runtime.error, isNull);
+      await tester.pumpWidget(
+        MaterialApp(home: ProfileWorkspaceScreen(controller: controller)),
+      );
+      final composer = find.byKey(const Key('profile-message-composer'));
+      await tester.enterText(composer, '/reload mcp');
+      await tester.pump(const Duration(milliseconds: 250));
+      await tester.pumpAndSettle();
+      final panel = find.byTooltip('Refresh skills');
+      expect(panel, findsNothing);
+      await tester.tap(find.byTooltip('Send').hitTestable());
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(panel, findsNothing);
+      expect(find.text('Reload MCP tools?').hitTestable(), findsOneWidget);
+      expect(
+        find.text('Reloading MCP refreshes every chat of this profile.'),
+        findsOneWidget,
+      );
       expect(chat.composer.observation.text, '/reload mcp');
       expect(
-        chat.reading.messages.single['content'],
-        contains('/reload mcp now'),
+        host.commandCalls.where((c) => c.$1 == 'reload.mcp').map((c) => c.$2),
+        [
+          {'profile': 'a', 'session_id': 'a-runtime', 'confirm': false},
+        ],
       );
-      chat.composer.editText('/reload mcp now');
-      await controller.send(chat);
 
+      await tester.tap(find.byTooltip('Reload MCP tools').hitTestable());
+      await tester.pumpAndSettle();
       expect(chat.runtime.error, isNull);
-      expect(chat.composer.observation.text, isEmpty);
+      expect(tester.widget<TextField>(composer).controller!.text, isEmpty);
+      expect(find.text('Reload MCP tools?'), findsNothing);
+      expect(panel, findsNothing);
       expect(
-        chat.reading.messages.last['content'],
-        'MCP tools changed for the next turn.',
+        find.textContaining('MCP servers reconciled.').hitTestable(),
+        findsOneWidget,
       );
+      expect(chat.reading.messages.last['content'], 'MCP servers reconciled.');
       expect(
         host.commandCalls.where((c) => c.$1 == 'reload.mcp').map((c) => c.$2),
         [
@@ -2008,11 +2027,13 @@ void main() {
         ),
         isEmpty,
       );
+      await tester.pumpWidget(const SizedBox.shrink());
     },
   );
 
-  for (final outcome in ['reloaded', 'refused', 'departed']) {
+  for (final outcome in ['cancelled', 'refused', 'departed']) {
     testWidgets('MCP reload shows progress through $outcome', (tester) async {
+      final preflight = Completer<Map<String, dynamic>>();
       final held = Completer<Map<String, dynamic>>();
       host.respond = (method, params) async {
         if (method == 'complete.slash') {
@@ -2022,7 +2043,7 @@ void main() {
           };
         }
         expect(method, 'reload.mcp');
-        return held.future;
+        return params['confirm'] == true ? held.future : preflight.future;
       };
       await tester.pumpWidget(
         MaterialApp(
@@ -2037,7 +2058,7 @@ void main() {
         ),
       );
       final composer = find.byKey(const Key('profile-message-composer'));
-      const invocation = '/reload mcp now';
+      const invocation = '/reload mcp';
       await tester.enterText(composer, invocation);
       await tester.pump(const Duration(milliseconds: 250));
       await tester.tap(find.byTooltip('Send'));
@@ -2051,6 +2072,32 @@ void main() {
         hasLength(1),
       );
 
+      preflight.complete({
+        'status': 'confirm_required',
+        'message': 'Reloading MCP refreshes every chat of this profile.',
+      });
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      if (outcome == 'cancelled') {
+        await tester.tap(find.byTooltip('Cancel').hitTestable());
+        await tester.pumpAndSettle();
+        expect(chat.runtime.error, isNull);
+        expect(find.text('Reload MCP tools?'), findsNothing);
+        expect(find.byTooltip('Refresh skills'), findsNothing);
+        expect(chat.composer.observation.text, invocation);
+        expect(
+          host.commandCalls.where((c) => c.$1 == 'reload.mcp'),
+          hasLength(1),
+        );
+        await tester.pumpWidget(const SizedBox.shrink());
+        return;
+      }
+
+      await tester.tap(find.byTooltip('Reload MCP tools').hitTestable());
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('Running command…').hitTestable(), findsOneWidget);
+      expect(find.byTooltip('Refresh skills'), findsNothing);
       if (outcome == 'departed') {
         controller.showList();
         await tester.pump();
@@ -2067,15 +2114,12 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Running command…'), findsNothing);
-      expect(
-        chat.composer.observation.text,
-        outcome == 'reloaded' ? '' : invocation,
-      );
+      expect(chat.composer.observation.text, invocation);
       expect(
         chat.reading.messages.where(
           (row) => row['content'] == 'MCP tools refreshed.',
         ),
-        hasLength(outcome == 'reloaded' ? 1 : 0),
+        isEmpty,
       );
       if (outcome == 'refused') {
         expect(find.textContaining('MCP reload refused.'), findsOneWidget);
@@ -2083,7 +2127,7 @@ void main() {
       }
       expect(
         host.commandCalls.where((call) => call.$1 == 'reload.mcp'),
-        hasLength(1),
+        hasLength(2),
       );
       await tester.pumpWidget(const SizedBox.shrink());
     });
@@ -2293,7 +2337,7 @@ void main() {
       final completion = SlashCompletion.fromJson('/model 😀pr', {
         'items': [row],
         'replace_from': 8,
-      }, warning: 'Current catalog warning');
+      });
       row['text'] = 'changed later';
       expect(completion.replaceFrom, 9);
       expect(completion.items.single.text, 'provider/model');

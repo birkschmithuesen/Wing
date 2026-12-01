@@ -10,7 +10,7 @@ Feature ID: `composer-references`.
 - `composer-references.skills` — Inspect or insert a skill.
 - `composer-references.commands` — Select and dispatch a supported command.
 - `composer-references.mcp-reload` — Refresh MCP tools for the current chat with
-  `/reload mcp` and confirm with `/reload mcp now`.
+  `/reload mcp` and the Reload MCP tools confirmation.
 - `composer-references.compress` — Preview or apply conversation compression
   with `/compress` or `/compact`, using the captured idle conversation.
 
@@ -18,10 +18,11 @@ Feature ID: `composer-references`.
 
 Type @ for server references or bot mentions. Type / while writing for skills, or at the start for commands. Use a skill eye icon to inspect instructions without altering the draft.
 
-Send `/reload mcp` after changing a connector's tools. Wing shows the gateway's
-confirmation message and keeps the command editable. Send `/reload mcp now`
-to reconcile the MCP servers for the profile and refresh the chat's tools.
-The transcript shows what Hermes applied or deferred.
+Send `/reload mcp` after changing a connector's tools. Tap the refresh icon in
+the confirmation dialog to reload the profile's MCP servers and refresh the
+chat's tools. The transcript shows what Hermes applied or deferred. Cancel or a
+failure leaves the command in the composer. Argument suggestions close when
+Hermes returns an empty list.
 
 Send `/compress --preview` to inspect the server's plan. `here N` keeps the newest
 N messages and `focus TOPIC` supplies a focus; Wing forwards the arguments exactly.
@@ -37,7 +38,8 @@ Preconditions: use the [shared baseline](../FEATURE_MAP.md#baseline-precondition
   the composer at 320 dp/200% text with the portrait keyboard open, retaining
   the selected reference, authored draft and cleared IME composition.
   The slash suite checks argument completion across non-default profiles and
-  the captured MCP reload request, confirmation, progress and settlement.
+  the MCP reload through Send, including empty suggestions, the confirmation
+  controls, held progress, cancellation, failure and a visible receipt.
 
   ```sh
   flutter test --no-pub test/composer_references_test.dart test/profile_references_test.dart

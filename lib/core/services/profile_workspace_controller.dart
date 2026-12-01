@@ -7502,9 +7502,9 @@ class ProfileWorkspaceController extends ChangeNotifier {
     }
 
     requireCaptured();
-    final catalog = await commandCatalog(chat);
-    requireCaptured();
     if (SlashCompletion.usesCatalog(text)) {
+      final catalog = await commandCatalog(chat);
+      requireCaptured();
       return SlashCompletion.fromCatalog(text, catalog);
     }
     final result = await resource.gateway.completeSlash(
@@ -7512,10 +7512,13 @@ class ProfileWorkspaceController extends ChangeNotifier {
       text: text,
     );
     requireCaptured();
-    return SlashCompletion.fromJson(text, result, warning: catalog.warning);
+    return SlashCompletion.fromJson(text, result);
   }
 
-  Future<String?> send(ProfileChat chat) async {
+  Future<String?> send(
+    ProfileChat chat, {
+    Future<bool> Function(String message)? confirmMcpReload,
+  }) async {
     final resource = _commandOwner(chat);
     if (chat.attachmentBlocked ||
         chat._replacingExpiredRuntime ||
@@ -7531,7 +7534,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
           resource._recovering) {
         return null;
       }
-      await _sendCommand(chat);
+      await _sendCommand(chat, confirmMcpReload: confirmMcpReload);
       final notification = chat._commandNotification;
       chat._commandNotification = null;
       return notification;
@@ -7544,7 +7547,10 @@ class ProfileWorkspaceController extends ChangeNotifier {
     return null;
   }
 
-  Future<void> _sendCommand(ProfileChat chat) async {
+  Future<void> _sendCommand(
+    ProfileChat chat, {
+    required Future<bool> Function(String message)? confirmMcpReload,
+  }) async {
     if (chat.runtime.changingAnswer) return;
     final invocation = SlashInvocation.parse(chat.composer.observation.text);
     if (invocation == null) {
@@ -7584,15 +7590,14 @@ class ProfileWorkspaceController extends ChangeNotifier {
         if (name == 'reload') {
           final parts = argument.toLowerCase().split(RegExp(r'\s+'));
           if (parts.first == 'mcp') {
-            final confirm = parts.length == 2 && parts.last == 'now';
-            if (parts.length > 1 && !confirm) {
-              throw StateError('Use /reload mcp or /reload mcp now.');
+            if (parts.length > 1) {
+              throw StateError('Enter /reload mcp and confirm in the dialog.');
             }
             if (await _reloadChatMcp(
               chat,
               resource,
               commandRuntime,
-              confirm: confirm,
+              confirm: confirmMcpReload,
             )) {
               await chat.composer.finishCommand(draftRevision);
             }
@@ -7733,7 +7738,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
     ProfileChat chat,
     ProfileWorkspaceData resource,
     String runtime, {
-    required bool confirm,
+    required Future<bool> Function(String message)? confirm,
   }) async {
     bool canDispatch() =>
         !_closed &&
@@ -7744,41 +7749,44 @@ class ProfileWorkspaceController extends ChangeNotifier {
         chat.readOnlyReason == null &&
         identical(_commandOwner(chat), resource);
 
-    final Map<String, dynamic> result;
-    try {
-      result = await resource.gateway.reloadMcp(
-        sessionId: runtime,
-        confirm: confirm,
-        canDispatch: canDispatch,
-        onDispatched: chat._runtime.beginCommandDispatch,
-      );
-    } finally {
-      chat._runtime.finishCommandDispatch();
-    }
-    if (!canDispatch()) {
-      throw StateError(
-        'Chat changed. Check the MCP tools before reloading again.',
-      );
-    }
-    final message = result['message'];
-    if (message is! String || message.trim().isEmpty) {
-      throw const FormatException(
-        'Hermes did not report the MCP reload result.',
-      );
-    }
-    switch (result['status']) {
-      case 'confirm_required' when !confirm:
-        chat.reading.appendCommandNotice(
-          '$message\nSend /reload mcp now to confirm.',
-          command: '/reload mcp',
+    Future<Map<String, dynamic>> request({required bool confirmed}) async {
+      try {
+        return await resource.gateway.reloadMcp(
+          sessionId: runtime,
+          confirm: confirmed,
+          canDispatch: canDispatch,
+          onDispatched: chat._runtime.beginCommandDispatch,
         );
-        return false;
-      case 'reloaded':
-        chat.reading.appendCommandNotice(message, command: '/reload mcp');
-        return true;
-      default:
-        throw const FormatException('Hermes did not confirm the MCP reload.');
+      } finally {
+        chat._runtime.finishCommandDispatch();
+      }
     }
+
+    String messageOf(Map<String, dynamic> result) {
+      final message = result['message'];
+      if (message is! String || message.trim().isEmpty) {
+        throw const FormatException(
+          'Hermes did not report the MCP reload result.',
+        );
+      }
+      return message;
+    }
+
+    var result = await request(confirmed: false);
+    if (!canDispatch()) return false;
+    if (result['status'] == 'confirm_required') {
+      if (confirm == null) {
+        throw StateError('Open the chat to confirm the MCP reload.');
+      }
+      if (!await confirm(messageOf(result)) || !canDispatch()) return false;
+      result = await request(confirmed: true);
+      if (!canDispatch()) return false;
+    }
+    if (result['status'] != 'reloaded') {
+      throw const FormatException('Hermes did not confirm the MCP reload.');
+    }
+    chat.reading.appendCommandNotice(messageOf(result), command: '/reload mcp');
+    return true;
   }
 
   /// Canonical compression owns its parser and history mutation. The ordinary

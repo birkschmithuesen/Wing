@@ -3790,7 +3790,12 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
     final text = chat.composer.observation.text.trim();
     switch (action) {
       case ComposerAction.send:
-        final notification = await _runValue(() => controller.send(chat));
+        final notification = await _runValue(
+          () => controller.send(
+            chat,
+            confirmMcpReload: (message) => _confirmMcpReload(chat, message),
+          ),
+        );
         if (notification != null &&
             mounted &&
             controller.current?.chat == chat &&
@@ -3811,6 +3816,32 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
       case ComposerAction.steer:
         await _steer(chat, () => controller.steer(chat, text));
     }
+  }
+
+  Future<bool> _confirmMcpReload(ProfileChat chat, String message) async {
+    if (!mounted ||
+        _destination != AppDestination.chats ||
+        controller.current?.chat != chat ||
+        ModalRoute.of(context)?.isCurrent != true) {
+      return false;
+    }
+    _composerFocus.unfocus();
+    return await showDialog<bool>(
+          context: context,
+          builder: (context) => StudioDialog(
+            title: const Text('Reload MCP tools?'),
+            content: Text(message),
+            actions: [
+              StudioFormActions(
+                onCancel: () => Navigator.pop(context, false),
+                onConfirm: () => Navigator.pop(context, true),
+                confirmLabel: 'Reload MCP tools',
+                confirmIcon: Icons.sync,
+              ),
+            ],
+          ),
+        ) ??
+        false;
   }
 
   Future<void> _beginQueuedEdit(

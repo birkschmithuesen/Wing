@@ -296,6 +296,14 @@ class _SlashCommandSuggestionsState extends State<SlashCommandSuggestions> {
   Widget build(BuildContext context) {
     if (!SlashCompletion.isQuery(_query)) return const SizedBox.shrink();
     final completion = _completion?.query == _query ? _completion : null;
+    if (!_loading &&
+        !_refreshing &&
+        _error == null &&
+        completion != null &&
+        completion.items.isEmpty &&
+        !completion.showsNoMatches) {
+      return const SizedBox.shrink();
+    }
     final header = Row(
       children: [
         Expanded(

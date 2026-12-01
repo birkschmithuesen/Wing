@@ -217,11 +217,7 @@ class SlashCompletion {
     );
   }
 
-  factory SlashCompletion.fromJson(
-    String query,
-    Map<String, dynamic> value, {
-    required String warning,
-  }) {
+  factory SlashCompletion.fromJson(String query, Map<String, dynamic> value) {
     final rows = value['items'];
     final offset = value['replace_from'];
     final codePoints = query.runes;
@@ -250,7 +246,7 @@ class SlashCompletion {
       query,
       items,
       String.fromCharCodes(codePoints.take(offset)).length,
-      warning,
+      '',
     );
   }
 
