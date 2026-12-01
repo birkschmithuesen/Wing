@@ -274,7 +274,7 @@ Result: CI run 46629284022 for HEAD `22d43442` (`gh api .../actions/runs/4662928
 20 Check authored checkout census: success
 24 Static analysis: success
 25 Run product tests and required checker proofs: success
-30 Test real Android notification taps with blocked history: failed   (unrelated emulator step; run conclusion=failure)
+30 Test real Android notification taps with blocked history: failed   (emulator step; cause not measured; run conclusion=failure)
 ```
 Step 25 runs the whole Flutter suite including both probes and succeeded, so both assertions hold. CI log text is unreadable from this host (`dial tcp 140.82.112.21:443: i/o timeout`), so there is no per-test line to quote; the proof is the green step 25 plus assertions that fail if the mic reopens.
 

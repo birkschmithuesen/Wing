@@ -11,6 +11,13 @@ commit between that base and `origin/voice-offline` to date, newest first.
 See [AGENTS.md](AGENTS.md#fork-changelog) for the rule that keeps this file and
 the README feature list current for every future change.
 
+## 2026-12-01
+
+### Root-cause report: ~10 s to green, voice re-arm failures, state feedback
+- **What:** Added `docs/investigations/2026-12-wing-root-cause.md`, an evidence report with a clustered fix plan. Docs only, no product change.
+- **Why:** The ~10 s chat-open latency and the voice re-arm failures needed a measured cause before any fix card.
+- **Merge:** `44396a3e` · **Card:** t_cdba7ab7 (implementation t_020278df)
+
 ## 2026-11-29 (upstream merge)
 
 ### Merged upstream main 078a08f0 (1.4.2)
