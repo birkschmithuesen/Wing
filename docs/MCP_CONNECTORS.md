@@ -24,7 +24,8 @@ After external login, return to **Test connection**. Use **Reconnect MCP tools**
 
 ## Choose tools for a profile
 
-In **MCP connectors**, open a configured connector and choose **Tool access**.
+In **MCP connectors**, open a connector and choose **Tool access** to see its tools.
+Plugin-managed connectors open a read-only list.
 **All tools** also allows future tools the connector exposes. **Selected tools**
 lets you search the list and choose which tools the profile can use. An empty
 selection allows zero server-native tools. If the connector changes while you're
@@ -58,6 +59,6 @@ For directory requests, **Browse apps** opens Connected apps with suggestions fi
 
 ## Check the result
 
-A connector starts untested, shows progress while testing, then reports Connected or Connection failed. Expand **Available tools** for returned names and descriptions, or **Failure details** for the reported reason. A fresh test replaces the previous result.
+A connector starts untested, shows progress while testing, then reports Connected or Connection failed. Open **Tool access** for tool names and descriptions. Expand **Failure details** for a failed test’s reported reason. A fresh test replaces the previous result.
 
 A connection check establishes access at that time. See [Administration](ADMINISTRATION.md) for related profile settings and health checks.

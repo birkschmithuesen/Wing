@@ -33,10 +33,12 @@ the existing sign-in action still requires a supported configured connector.
 Refresh connectors reads configuration and cached status with visible progress.
 A status-read failure keeps the last cached observation with an unavailable notice.
 
-Open **Tool access** on a configured connector's detail page. Use **All tools**
+Open **Tool access** on a connector's detail page to inspect its tools. For a
+config-owned connector, use **All tools**
 to include current and future tools from the connector, or **Selected tools**
 to choose individual tools. Search by name or description and use the allowed-only
-filter to review the selection. A profile with zero selected native tools keeps
+filter to review the selection. Plugin-managed connectors open the same page
+with a read-only tool list. A profile with zero selected native tools keeps
 an empty allowlist. Save checks the target and its current filter. If either has
 changed, review the latest settings with your draft still in place. Use
 **Reconnect MCP tools** to apply a saved policy to existing chats.

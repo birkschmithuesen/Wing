@@ -33,12 +33,17 @@ final class McpToolAccessSession extends ChangeNotifier {
   McpToolAccessPhase get phase => _phase;
   String? get error => _error;
   bool get ready => _baseline != null;
+  bool get readOnly => _baseline?.readOnly ?? false;
   bool get allTools => _selection == null;
   bool get reviewed => _reviewed;
   bool get canReview =>
       _phase == McpToolAccessPhase.idle && (!ready || _needsReview);
   bool get canEdit =>
-      _active && ready && !_needsReview && _phase == McpToolAccessPhase.idle;
+      _active &&
+      ready &&
+      !readOnly &&
+      !_needsReview &&
+      _phase == McpToolAccessPhase.idle;
   bool get canSave =>
       canEdit &&
       (allTools != _baseline!.filter.all ||
@@ -48,15 +53,16 @@ final class McpToolAccessSession extends ChangeNotifier {
   int get allowedCount => _tools.where((tool) => allowed(tool.name)).length;
   Iterable<ConnectorTool> get tools sync* {
     yield* _tools;
-    if (_selection case final selection?) {
+    if (!readOnly && _selection != null) {
       final discovered = _tools.map((tool) => tool.name).toSet();
-      for (final name in selection.difference(discovered).toList()..sort()) {
+      for (final name in _selection!.difference(discovered).toList()..sort()) {
         yield ConnectorTool(name, 'Currently unavailable from the connector');
       }
     }
   }
 
-  bool allowed(String name) => _selection?.contains(name) ?? true;
+  bool allowed(String name) =>
+      readOnly ? savedAllowed(name) : (_selection?.contains(name) ?? true);
   bool savedAllowed(String name) => _baseline?.filter.allows(name) ?? false;
   bool get savedAllTools => _baseline?.filter.all ?? false;
   bool get _active => !_disposed && _routeActive();
@@ -102,7 +108,7 @@ final class McpToolAccessSession extends ChangeNotifier {
     _emit();
     try {
       if (!_active) return;
-      final current = await _read();
+      final current = await _read(allowReadOnly: true);
       if (!_active) return;
       final result = await _profile.server.ownedMutation(
         'POST',
@@ -244,7 +250,10 @@ final class McpToolAccessSession extends ChangeNotifier {
         : '$_displayName is managed outside this profile’s editable settings.';
   }
 
-  Future<_ConnectorPolicy> _read({bool refreshInventory = false}) async {
+  Future<_ConnectorPolicy> _read({
+    bool refreshInventory = false,
+    bool allowReadOnly = false,
+  }) async {
     final inventory = await (refreshInventory
         ? _profile.server.connectorInventory.refresh(_profile.name)
         : _profile.read('mcp/servers'));
@@ -252,17 +261,24 @@ final class McpToolAccessSession extends ChangeNotifier {
       inventory,
     ).where((row) => row.name == name).firstOrNull;
     if (connector == null) throw _UnavailableConnector.removed;
-    if (!connector.canConfigure) throw _UnavailableConnector.managed;
     final summary = (inventory['servers'] as List).whereType<Map>().firstWhere(
       (row) => row['name'] == name,
     );
     if (!summary.containsKey('tools')) {
       throw const FormatException('Missing MCP tool policy');
     }
+    final filter = _ToolFilter.decode(summary['tools']);
+    if (!connector.canConfigure) {
+      if (allowReadOnly) return _ConnectorPolicy.readOnly(filter);
+      throw _UnavailableConnector.managed;
+    }
     final config = await _profile.read('config', {'include_defaults': 'false'});
     final servers = config['mcp_servers'];
     final entry = servers is Map ? servers[name] : null;
-    if (entry is! Map<String, dynamic>) throw _UnavailableConnector.managed;
+    if (entry is! Map<String, dynamic>) {
+      if (allowReadOnly) return _ConnectorPolicy.readOnly(filter);
+      throw _UnavailableConnector.managed;
+    }
     final rawTools = entry['tools'];
     final identity = {...entry}..remove('tools');
     if (rawTools is Map<String, dynamic>) {
@@ -274,7 +290,7 @@ final class McpToolAccessSession extends ChangeNotifier {
     return _ConnectorPolicy(
       _fingerprint(identity),
       _fingerprint([rawTools, summary['tools']]),
-      _ToolFilter.decode(summary['tools']),
+      filter,
     );
   }
 
@@ -290,8 +306,12 @@ enum _UnavailableConnector { removed, managed }
 
 final class _ConnectorPolicy {
   const _ConnectorPolicy(this.identity, this.revision, this.filter);
-  final Digest identity, revision;
+  const _ConnectorPolicy.readOnly(this.filter)
+    : identity = null,
+      revision = null;
+  final Digest? identity, revision;
   final _ToolFilter filter;
+  bool get readOnly => identity == null;
 }
 
 Digest _fingerprint(Object? value) =>

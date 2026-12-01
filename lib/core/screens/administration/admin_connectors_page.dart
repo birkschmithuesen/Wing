@@ -382,7 +382,6 @@ class _AdminConnectorDetailState extends State<AdminConnectorDetail> {
       }
 
       final tokens = WingTokens.of(context);
-      final tools = _probe?.tools ?? const <ConnectorTool>[];
       final connected = _probe?.connected == true;
       return AdminPage(
         title: _name,
@@ -483,40 +482,23 @@ class _AdminConnectorDetailState extends State<AdminConnectorDetail> {
                   ),
               ],
             ),
-            if (_configuration?.canConfigure == true)
-              Padding(
-                padding: const EdgeInsets.only(top: WingSpacing.md),
-                child: AdminGroup(
-                  children: [
-                    AdminRow(
-                      title: 'Tool access',
-                      subtitle: 'Choose which tools this profile can use',
-                      icon: Icons.tune,
-                      onTap: _session.canConfigure(_route)
-                          ? _openToolAccess
-                          : null,
-                    ),
-                  ],
-                ),
-              ),
-            if (_probe?.connected == true)
-              ExpansionTile(
-                key: ObjectKey(_probe),
-                tilePadding: EdgeInsets.zero,
-                title: Text('Available tools (${tools.length})'),
+            Padding(
+              padding: const EdgeInsets.only(top: WingSpacing.md),
+              child: AdminGroup(
                 children: [
-                  if (tools.isEmpty)
-                    const AdminNotice('This connection returned no tools.'),
-                  for (final tool in tools)
-                    ListTile(
-                      contentPadding: EdgeInsets.zero,
-                      title: Text(tool.name),
-                      subtitle: tool.description.isEmpty
-                          ? null
-                          : Text(tool.description),
-                    ),
+                  AdminRow(
+                    title: 'Tool access',
+                    subtitle: _configuration?.canConfigure == true
+                        ? 'Choose which tools this profile can use'
+                        : 'View tools managed by the connector plugin',
+                    icon: Icons.tune,
+                    onTap: _session.canViewToolAccess(_route)
+                        ? _openToolAccess
+                        : null,
+                  ),
                 ],
               ),
+            ),
             if (_error != null)
               AdminNotice.error(_error!, retry: _busy ? null : _load),
             const SizedBox(height: 16),

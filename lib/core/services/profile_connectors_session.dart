@@ -150,13 +150,20 @@ class ProfileConnectorsSession extends ChangeNotifier {
 
   ProfileConnector? connector(ConnectorDetailRoute route) =>
       _connectors.where((row) => row.name == route.name).firstOrNull;
-  bool canConfigure(ConnectorDetailRoute route) =>
+  bool canViewToolAccess(ConnectorDetailRoute route) =>
+      !_disposed &&
       identical(route, _detail) &&
       state.canMutate &&
-      connector(route)?.canConfigure == true;
+      connector(route) != null;
+
+  bool canConfigure(ConnectorDetailRoute route) =>
+      canViewToolAccess(route) && connector(route)!.canConfigure;
+
   McpToolAccessSession createToolAccess(ConnectorDetailRoute route) {
-    if (!canConfigure(route)) {
-      throw const AdministrationFailure('This connector cannot be edited.');
+    if (!canViewToolAccess(route)) {
+      throw const AdministrationFailure(
+        'Refresh this connector to view its tools.',
+      );
     }
     return McpToolAccessSession(
       _profile,

@@ -18,7 +18,10 @@ import 'package:wing/core/services/mcp_oauth.dart';
 import 'package:wing/core/services/ws_client.dart';
 import 'support/administration_fixture.dart';
 
-AdministrationFixture fixtureWith(Map<String, dynamic> result) {
+AdministrationFixture fixtureWith(
+  Map<String, dynamic> result, {
+  bool pluginOwned = false,
+}) {
   final fixture = AdministrationFixture('Claw');
   fixture.override = (method, path, query, body) async {
     if (path == 'mcp/servers') {
@@ -29,8 +32,9 @@ AdministrationFixture fixtureWith(Map<String, dynamic> result) {
             'auth': 'oauth',
             'transport': 'http',
             'enabled': true,
-            'source': 'config',
-            'plugin': null,
+            'source': pluginOwned ? 'plugin' : 'config',
+            'plugin': pluginOwned ? 'example-plugin' : null,
+            'tools': null,
           },
         ],
       };
@@ -470,9 +474,7 @@ void main() {
     );
   }
 
-  testWidgets('a failed retest clears the previous successful capabilities', (
-    tester,
-  ) async {
+  testWidgets('a connector test leaves one tool access entry', (tester) async {
     final response = <String, dynamic>{
       'ok': true,
       'tools': [
@@ -499,9 +501,16 @@ void main() {
     await testConnection(tester);
     expect(find.text('Connected'), findsOneWidget);
     expect(find.text('fixture_tool'), findsNothing);
-    await tester.tap(find.text('Available tools (1)'));
+    expect(find.text('Available tools (1)'), findsNothing);
+    final access = find.widgetWithText(ListTile, 'Tool access');
+    expect(access, findsOneWidget);
+    await tester.ensureVisible(access);
+    await tester.pumpAndSettle();
+    await tester.tap(access);
     await tester.pumpAndSettle();
     expect(find.text('fixture_tool'), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
     response.addAll({
       'ok': false,
       'error': 'Connection timed out.',
@@ -519,6 +528,39 @@ void main() {
     expect(find.textContaining('Connection timed out.'), findsOneWidget);
     expect(find.textContaining('Connected'), findsNothing);
     expect(find.text('fixture_tool'), findsNothing);
+  });
+
+  testWidgets('plugin tools use the same read-only tool access page', (
+    tester,
+  ) async {
+    final fixture = fixtureWith({
+      'ok': true,
+      'tools': [
+        {'name': 'plugin_tool', 'description': 'Read a plugin document'},
+      ],
+    }, pluginOwned: true);
+    addTearDown(fixture.server.close);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: AdminConnectorDetail(
+          createRoute: () => ProfileConnectorsSession.openStandaloneDetail(
+            fixture.server.profile('personal'),
+            'aspire',
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(ListTile, 'Tool access'));
+    await tester.pumpAndSettle();
+    expect(find.text('plugin_tool'), findsOneWidget);
+    expect(find.text('Tool access is managed on Hermes.'), findsOneWidget);
+    expect(find.text('Selected tools'), findsNothing);
+    expect(find.byTooltip('Save tool access'), findsNothing);
+    expect(
+      fixture.requests.where((request) => request.$2 == 'config'),
+      isEmpty,
+    );
   });
 
   for (final brightness in Brightness.values) {
@@ -726,12 +768,22 @@ void main() {
             expect(find.text('Connected'), findsOneWidget);
             expect(find.text('get_accounting_settings'), findsNothing);
             if (operation == 'tools-open') {
-              await tester.scrollUntilVisible(
-                find.text('Available tools (3)'),
-                100,
-              );
-              await tester.tap(find.text('Available tools (3)'));
+              final toolAccess = find.widgetWithText(ListTile, 'Tool access');
+              await tester.scrollUntilVisible(toolAccess, 100);
               await tester.pumpAndSettle();
+              await tester.tap(toolAccess);
+              await tester.pumpAndSettle();
+              final viewport = find
+                  .descendant(
+                    of: find.byType(CustomScrollView),
+                    matching: find.byType(Scrollable),
+                  )
+                  .first;
+              await tester.scrollUntilVisible(
+                find.text('get_accounting_settings'),
+                100,
+                scrollable: viewport,
+              );
               expect(find.text('get_accounting_settings'), findsOneWidget);
             }
           } else if (!reload && !reconnect) {
@@ -770,6 +822,10 @@ void main() {
               await file.writeAsBytes(bytes!.buffer.asUint8List());
               image.dispose();
             });
+          }
+          if (operation == 'tools-open') {
+            await tester.pageBack();
+            await tester.pumpAndSettle();
           }
           if (!reload && !reconnect) {
             await tester.scrollUntilVisible(

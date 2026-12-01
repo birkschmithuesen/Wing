@@ -165,13 +165,17 @@ class _AdminMcpToolAccessPageState extends State<AdminMcpToolAccessPage> {
               Text(_session.name, style: theme.textTheme.titleMedium),
               if (_session.ready) ...[
                 const SizedBox(height: WingSpacing.md),
-                if (_session.reviewed)
-                  AdminNotice(
-                    _session.savedAllTools
-                        ? 'Latest settings allow all tools. Review your selection below.'
-                        : 'Latest settings loaded. Review your selection below.',
-                  ),
-                _modes(),
+                if (_session.readOnly)
+                  const AdminNotice('Tool access is managed on Hermes.')
+                else ...[
+                  if (_session.reviewed)
+                    AdminNotice(
+                      _session.savedAllTools
+                          ? 'Latest settings allow all tools. Review your selection below.'
+                          : 'Latest settings loaded. Review your selection below.',
+                    ),
+                  _modes(),
+                ],
                 if (_session.replacesPatterns)
                   const AdminNotice(
                     'Saving Selected tools replaces the existing filter with this list.',
@@ -242,7 +246,9 @@ class _AdminMcpToolAccessPageState extends State<AdminMcpToolAccessPage> {
         child: AdminPage(
           title: 'Tool access',
           scope: _session.scopeLabel,
-          bottomNavigationBar: _session.ready ? _footer(context, saving) : null,
+          bottomNavigationBar: _session.ready && !_session.readOnly
+              ? _footer(context, saving)
+              : null,
           child: StudioPageLoading(
             active: _session.phase == McpToolAccessPhase.reading,
             label: 'Loading MCP tools',
