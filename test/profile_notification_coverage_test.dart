@@ -1119,20 +1119,8 @@ void main() {
         expect(chat.reading.messages.last['content'], marker);
         expect(chat.source, isNot('bot_room'));
         expect(chat.title, isNot('Bot Chat'));
-        expect(
-          alerts.skip(alertsBefore),
-          [
-            (
-              profile: 'a',
-              session: chat.key.sessionId,
-              input: ChatNotificationContent.updated.needsAttention,
-            ),
-          ],
-        );
-        expect(
-          previews.skip(previewsBefore),
-          [ChatNotificationContent.updated.preview],
-        );
+        expect(alerts.skip(alertsBefore), isEmpty);
+        expect(previews.skip(previewsBefore), isEmpty);
       },
     );
   }
