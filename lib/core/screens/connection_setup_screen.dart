@@ -1,6 +1,7 @@
 import '../widgets/selection_viewport.dart';
 import '../widgets/studio_form_actions.dart';
 import '../widgets/wing_app_bar.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -687,7 +688,7 @@ class _ConnectionSetupScreenState extends State<ConnectionSetupScreen> {
     final selected = await showModalBottomSheet<Set<String>>(
       context: context,
       isScrollControlled: true,
-      builder: (_) => _ProfileFilterSheet(
+      builder: (_) => ProfileFilterSheet(
         profiles: _probe.profiles,
         selected: _session.profilesShown,
       ),
@@ -1155,16 +1156,17 @@ class _CapabilityRow extends StatelessWidget {
 
 /// Lets the user show every discovered profile or restrict this instance to
 /// a chosen list. An empty selection on save means "all profiles".
-class _ProfileFilterSheet extends StatefulWidget {
-  const _ProfileFilterSheet({required this.profiles, required this.selected});
+@visibleForTesting
+class ProfileFilterSheet extends StatefulWidget {
+  const ProfileFilterSheet({required this.profiles, required this.selected});
   final List<String> profiles;
   final Set<String> selected;
 
   @override
-  State<_ProfileFilterSheet> createState() => _ProfileFilterSheetState();
+  State<ProfileFilterSheet> createState() => ProfileFilterSheetState();
 }
 
-class _ProfileFilterSheetState extends State<_ProfileFilterSheet> {
+class ProfileFilterSheetState extends State<ProfileFilterSheet> {
   late bool _all = widget.selected.isEmpty;
   late final Set<String> _chosen = Set.of(widget.selected);
 
@@ -1188,21 +1190,30 @@ class _ProfileFilterSheetState extends State<_ProfileFilterSheet> {
             value: _all,
             onChanged: (value) => setState(() => _all = value),
           ),
+          // Only the list scrolls; the title, switch and actions stay pinned.
           if (!_all)
-            for (final profile in widget.profiles)
-              CheckboxListTile(
-                key: Key('profiles-shown-$profile'),
-                contentPadding: EdgeInsets.zero,
-                title: Text(profile),
-                value: _chosen.contains(profile),
-                onChanged: (value) => setState(() {
-                  if (value ?? false) {
-                    _chosen.add(profile);
-                  } else {
-                    _chosen.remove(profile);
-                  }
-                }),
+            Flexible(
+              child: ListView(
+                key: const Key('profiles-shown-list'),
+                shrinkWrap: true,
+                children: [
+                  for (final profile in widget.profiles)
+                    CheckboxListTile(
+                      key: Key('profiles-shown-$profile'),
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(profile),
+                      value: _chosen.contains(profile),
+                      onChanged: (value) => setState(() {
+                        if (value ?? false) {
+                          _chosen.add(profile);
+                        } else {
+                          _chosen.remove(profile);
+                        }
+                      }),
+                    ),
+                ],
               ),
+            ),
           const SizedBox(height: 8),
           StudioFormActions(
             onCancel: () => Navigator.of(context).pop(),
