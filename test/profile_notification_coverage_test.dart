@@ -7,7 +7,6 @@ import 'package:wing/core/models/profile_session_key.dart';
 import 'package:wing/core/services/app_preferences.dart';
 import 'package:wing/core/services/connection_access.dart';
 import 'package:wing/core/models/chat_list_status.dart';
-import 'package:wing/core/models/chat_notification_content.dart';
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -1119,20 +1118,8 @@ void main() {
         expect(chat.reading.messages.last['content'], marker);
         expect(chat.source, isNot('bot_room'));
         expect(chat.title, isNot('Bot Chat'));
-        expect(
-          alerts.skip(alertsBefore),
-          [
-            (
-              profile: 'a',
-              session: chat.key.sessionId,
-              input: ChatNotificationContent.updated.needsAttention,
-            ),
-          ],
-        );
-        expect(
-          previews.skip(previewsBefore),
-          [ChatNotificationContent.updated.preview],
-        );
+        expect(alerts.skip(alertsBefore), isEmpty);
+        expect(previews.skip(previewsBefore), isEmpty);
       },
     );
   }

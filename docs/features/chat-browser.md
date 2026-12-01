@@ -17,6 +17,8 @@ Feature ID: `chat-browser`.
   without an inline outage message. Open the alert or status icon for connection
   details and retry. Partial refresh failures on available transports still show
   one summary. An unavailable catalog is not presented as an empty chat list.
+  A turn whose whole reply is a silence marker (heartbeat `NO_REPLY`) neither
+  marks the chat unread nor moves it or its preview in Recents.
   Pull down at the top of Recents to refresh, including short or empty lists.
   Partial-load warnings also offer an icon-only Retry action. Both use the same
   workspace refresh, retry failed reads immediately and keep known cards usable

@@ -1345,9 +1345,23 @@ class ProfileWorkspaceController extends ChangeNotifier {
   Map<String, String> get recentsProfileErrors =>
       Map.unmodifiable({..._recentsProfileErrors, ...activityProfileErrors});
 
+  static bool _isSilentAssistantRow(Map<String, dynamic> row) =>
+      row['role'] == 'assistant' &&
+      !isHiddenAnswerMessage(row) &&
+      isSilenceMarkerReply(answerMessageText(row));
+
   static double? _latestMessageTime(List<Map<String, dynamic>> messages) {
     double? latest;
-    for (final message in messages) {
+    for (var i = 0; i < messages.length; i++) {
+      final message = messages[i];
+      // A silence-marker turn (heartbeat NO_REPLY) is not conversation
+      // activity: neither the marker nor the prompt that woke it bumps Recents.
+      if (_isSilentAssistantRow(message) ||
+          (message['role'] == 'user' &&
+              i + 1 < messages.length &&
+              _isSilentAssistantRow(messages[i + 1]))) {
+        continue;
+      }
       final time = message['timestamp'];
       if (time is num && time.isFinite && (latest == null || time > latest)) {
         latest = time.toDouble();
@@ -1371,6 +1385,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
       if (message.role != 'assistant' ||
           message.kind != TranscriptMessageKind.dialogue ||
           message.text.trim().isEmpty ||
+          isSilenceMarkerReply(message.text) ||
           (calls is List && calls.isNotEmpty)) {
         continue;
       }
@@ -1507,7 +1522,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
       limit: 1,
       inlineImages: false,
     );
-    final time = _latestMessageTime(page.rows);
+    var time = _latestMessageTime(page.rows);
     var preview = recentChatMessagePreview(page.rows);
     final watermark = lastRead is num && lastRead.isFinite ? lastRead : null;
     // Stock zero is an explicit unread choice, independent of local progress.
@@ -1519,7 +1534,10 @@ class ProfileWorkspaceController extends ChangeNotifier {
     bool? unread = checkUnread || watermark != null || localRead != null
         ? _recentUnreadAnswer(page.rows, watermark, readThrough: localRead)
         : false;
-    while ((preview == null || unread == null) &&
+    var seen = page.rows;
+    // Only a silent tail hides the time; rows without timestamps never page.
+    var timeHidden = time == null && page.rows.any(_isSilentAssistantRow);
+    while ((preview == null || unread == null || timeHidden) &&
         page.nextOffset != null &&
         !_closed &&
         generation == _recentsGeneration) {
@@ -1529,12 +1547,18 @@ class ProfileWorkspaceController extends ChangeNotifier {
         limit: 20,
         inlineImages: false,
       );
-      preview ??= recentChatMessagePreview(page.rows);
+      // Older rows precede the silent tail; classify turns across pages.
+      seen = [...page.rows, ...seen];
+      preview ??= recentChatMessagePreview(seen);
       unread ??= _recentUnreadAnswer(
         page.rows,
         watermark,
         readThrough: localRead,
       );
+      if (timeHidden) {
+        time = _latestMessageTime(seen);
+        timeHidden = time == null;
+      }
     }
     return (time: time, preview: preview ?? '', unread: unread ?? false);
   }
@@ -10400,6 +10424,11 @@ class ProfileWorkspaceController extends ChangeNotifier {
         )
         .firstOrNull;
     if (answer == null) {
+      // A turn that ended in a silence marker has nothing to announce.
+      final silent = chat.reading.messages.reversed
+          .takeWhile((row) => row['role'] != 'user')
+          .any(_isSilentAssistantRow);
+      if (silent) return;
       if (notificationResultFor?.call(chat._key)?.kind == 'answer') return;
       _notify(chat, ChatNotificationContent.updated);
       return;

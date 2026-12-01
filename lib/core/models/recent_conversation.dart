@@ -4,6 +4,7 @@ import 'bots.dart';
 import 'transcript_reading.dart';
 import 'transcript_message.dart';
 import 'chat_notification_content.dart';
+import 'answer_versions.dart';
 
 /// Compact display text for the most recent message, including code-only
 /// replies. Excerpts preserve the beginning of the message, not its last sentence.
@@ -18,15 +19,30 @@ String recentMessageExcerpt(String text) => notificationTextLimit(
 
 /// Null means this saved page has no visible conversational message.
 String? recentChatMessagePreview(List<Map<String, dynamic>> messages) {
+  // A silence-marker turn (heartbeat NO_REPLY) is not a conversational
+  // message: skip the marker and the prompt that woke it.
+  var skipUser = false;
   for (final row in messages.reversed) {
     final message = TranscriptMessage.fromRow(row);
+    if (message.role == 'assistant' &&
+        isSilenceMarkerReply(message.text) &&
+        !isHiddenAnswerMessage(row)) {
+      skipUser = true;
+      continue;
+    }
+    if (skipUser && message.role == 'user') {
+      skipUser = false;
+      continue;
+    }
+    if (message.role != 'tool') skipUser = false;
     if (!{
           TranscriptMessageKind.dialogue,
           TranscriptMessageKind.steering,
           TranscriptMessageKind.refused,
           TranscriptMessageKind.botMessage,
         }.contains(message.kind) ||
-        message.text.trim().isEmpty) {
+        message.text.trim().isEmpty ||
+        (message.role == 'assistant' && isSilenceMarkerReply(message.text))) {
       continue;
     }
     return recentMessageExcerpt(message.text);

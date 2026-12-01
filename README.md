@@ -23,6 +23,7 @@ This is `birkschmithuesen/Wing`, a fork of [`tarkilhk/Wing`](https://github.com/
 - [The combined chat list no longer fans a socket out to every profile on cold start or every return to the list](CHANGELOG.fork.md#the-combined-chat-list-stops-fanning-a-socket-out-to-every-profile-too)
 - [A "Process updates unavailable" health alert clears once its chat is closed, and never fires for a detached/reaped session](CHANGELOG.fork.md#a-closed-chats-process-updates-unavailable-alert-no-longer-outlives-the-chat)
 - [An instance can be limited to chosen profiles, with the selected one always initialized first](docs/features/connections.md)
+- [Heartbeat `NO_REPLY` turns raise no notification, no unread mark and no Recents bump](docs/features/notifications.md)
 
 All fork changes, with their merge commits, are tracked in [`CHANGELOG.fork.md`](CHANGELOG.fork.md).
 

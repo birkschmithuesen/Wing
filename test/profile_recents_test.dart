@@ -1331,6 +1331,52 @@ void main() {
     expect(fixture.readWrites, 0);
   });
 
+  for (final marker in ['NO_REPLY', '[SILENT]', 'SILENT']) {
+    test(
+      'a "$marker" silence-marker turn neither marks unread nor bumps Recents',
+      () async {
+        fixture.unread = true;
+        fixture.lastRead = fixture.now - 60;
+        fixture.messageRows[('personal', 'shared-id')] = [
+          {
+            'id': 1,
+            'role': 'user',
+            'content': 'First prompt',
+            'timestamp': fixture.now - 80,
+          },
+          {
+            'id': 2,
+            'role': 'assistant',
+            'content': 'Real answer',
+            'timestamp': fixture.now - 70,
+          },
+          {
+            'id': 3,
+            'role': 'user',
+            'content': 'Heartbeat',
+            'timestamp': fixture.now - 10,
+          },
+          {
+            'id': 4,
+            'role': 'assistant',
+            'content': marker,
+            'timestamp': fixture.now - 5,
+          },
+        ];
+        await controller.refreshRecents();
+        expect(controller.recentsProfileErrors, isEmpty);
+        final item = controller.recentChats().singleWhere(
+          (chat) =>
+              chat.key.sessionId == 'shared-id' &&
+              chat.key.workspace.profileName == 'personal',
+        );
+        expect(item.unread, isFalse);
+        expect(item.messagePreview, 'Real answer');
+        expect(item.lastActive, fixture.now - 70);
+      },
+    );
+  }
+
   test(
     'confirmed reading clears unread without advancing message freshness',
     () async {
