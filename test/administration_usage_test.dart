@@ -154,6 +154,7 @@ void main() {
     });
   }
 
+  final calendarSlot = find.byKey(const ValueKey('usage-calendar-slot'));
   final calendarLoading = find.byKey(const ValueKey('usage-calendar-loading'));
 
   Future<ByteData> calendarFrame(WidgetTester tester) async {
@@ -170,10 +171,10 @@ void main() {
     }))!;
   }
 
-  Future<void> reveal(WidgetTester tester, Finder target) async {
+  ScrollPosition usagePagePosition(WidgetTester tester) {
     final scrollable = find
         .descendant(
-          of: find.byType(ListView),
+          of: find.byType(ListView).first,
           matching: find.byWidgetPredicate(
             (widget) =>
                 widget is Scrollable &&
@@ -181,10 +182,26 @@ void main() {
           ),
         )
         .first;
-    final position = tester.state<ScrollableState>(scrollable).position;
+    return tester.state<ScrollableState>(scrollable).position;
+  }
+
+  Future<void> reveal(
+    WidgetTester tester,
+    Finder target, {
+    bool settle = true,
+  }) async {
+    Future<void> pumpAfterScroll() async {
+      if (settle) {
+        await tester.pumpAndSettle(const Duration(milliseconds: 250));
+      } else {
+        await tester.pump();
+      }
+    }
+
     if (target.evaluate().isEmpty) {
+      final position = usagePagePosition(tester);
       position.jumpTo(0);
-      await tester.pumpAndSettle(const Duration(milliseconds: 250));
+      await pumpAfterScroll();
       // A drag over a chart can belong to its local scroll frame. Advance the
       // page's own position when locating an off-screen control instead.
       for (
@@ -195,12 +212,12 @@ void main() {
         position.jumpTo(
           (position.pixels + 180).clamp(0, position.maxScrollExtent),
         );
-        await tester.pumpAndSettle(const Duration(milliseconds: 250));
+        await pumpAfterScroll();
       }
       expect(target, findsOneWidget);
     }
     await tester.ensureVisible(target);
-    await tester.pumpAndSettle(const Duration(milliseconds: 250));
+    await pumpAfterScroll();
   }
 
   Future<void> tap(WidgetTester tester, Finder target) async {
@@ -213,13 +230,7 @@ void main() {
     WidgetTester tester, {
     List<String> extra = const [],
   }) async {
-    final outer = find
-        .descendant(
-          of: find.byType(ListView).first,
-          matching: find.byType(Scrollable),
-        )
-        .first;
-    final position = tester.state<ScrollableState>(outer).position;
+    final position = usagePagePosition(tester);
     position.jumpTo(0);
     await tester.pump();
     final result = <String, Rect>{};
@@ -291,6 +302,7 @@ void main() {
             final original = await sectionGeometry(tester);
             expect(find.text('Tokens'), findsWidgets);
             expect(find.byType(StudioLoading), findsOneWidget);
+            await reveal(tester, calendarSlot, settle: false);
             expect(find.textContaining('Loading activity year'), findsNothing);
             expect(calendarLoading, findsOneWidget);
             final header = tester.getRect(
@@ -300,6 +312,7 @@ void main() {
             if (yearFirst) {
               year.complete(dailyData());
             } else {
+              usagePagePosition(tester).jumpTo(0);
               models.complete({
                 'models': [_paid()..['cache_read_tokens'] = 0],
               });
@@ -321,6 +334,7 @@ void main() {
             await tester.pump();
             expectSameGeometry(await sectionGeometry(tester), original);
             expect(find.byType(StudioLoading), findsOneWidget);
+            await reveal(tester, calendarSlot, settle: false);
             if (yearFirst) {
               expect(calendarLoading, findsNothing);
             } else {
@@ -358,6 +372,7 @@ void main() {
             await tester.pumpAndSettle();
             expectSameGeometry(await sectionGeometry(tester), original);
             expect(find.byType(StudioLoading), findsNothing);
+            await reveal(tester, calendarSlot);
             expect(calendarLoading, findsNothing);
             expect(
               tester.getRect(find.byKey(const ValueKey('studio-loading-slot'))),
@@ -393,17 +408,12 @@ void main() {
           await tester.pump();
           expect(find.byType(StudioLoading), findsOneWidget);
           expectSameGeometry(await sectionGeometry(tester), original);
-          expect(calendarLoading, findsNothing);
           expect(find.text('USD 5.44'), findsOneWidget);
           await snapshot(tester, 'refresh-${brightness.name}-$scale');
+          await reveal(tester, calendarSlot, settle: false);
+          expect(calendarLoading, findsNothing);
           // Only repeated refresh is disabled; chart choices remain operable.
-          final outer = find
-              .descendant(
-                of: find.byType(ListView).first,
-                matching: find.byType(Scrollable),
-              )
-              .first;
-          final position = tester.state<ScrollableState>(outer).position;
+          final position = usagePagePosition(tester);
           for (
             var attempt = 0;
             find.byTooltip('Refresh usage').evaluate().isEmpty && attempt < 30;
@@ -861,8 +871,11 @@ void main() {
             settle: false,
           );
           expect(find.byType(StudioLoading), findsOneWidget);
+          await reveal(tester, calendarSlot, settle: false);
+          expect(calendarLoading, findsOneWidget);
           pending.completeError(StateError('Offline'));
           await tester.pumpAndSettle(const Duration(milliseconds: 250));
+          await reveal(tester, calendarSlot);
           expect(calendarLoading, findsNothing);
           for (final (section, message) in [
             (
@@ -898,10 +911,11 @@ void main() {
           await reveal(tester, refresh);
           await tester.tap(refresh);
           await tester.pump();
-          await sectionGeometry(tester);
+          await reveal(tester, calendarSlot, settle: false);
           expect(calendarLoading, findsOneWidget);
           retryYear.complete({'daily': []});
           await tester.pumpAndSettle();
+          await reveal(tester, calendarSlot);
           expect(calendarLoading, findsNothing);
           expect(
             find.text('No recorded daily usage in the past year.'),
