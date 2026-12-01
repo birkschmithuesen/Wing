@@ -19,7 +19,8 @@ the README feature list current for every future change.
   (`profiles-shown-save`) stay pinned outside the scroll area inside `SafeArea`. The sheet class is now public
   (`ProfileFilterSheet`, `@visibleForTesting`) so it can be pumped directly; all keys are unchanged.
   `test/profile_filter_sheet_test.dart` pumps 30 profiles on a 1080x2520 @ 420 dpi surface, selects one and taps
-  Save.
+  Save. It also scrolls to the last (off-screen) profile, selects it and saves, so a non-scrolling list fails
+  the test (t_74fa4ecb).
 - **Why:** with 24+ profiles the plain `Column` grew taller than the screen and did not scroll, so "Save profiles
   shown" was off-screen and the setting could not be saved.
 - **Merge:** pending (branch `wing/t_df522c24-fix-wing-profiles-shown-sheet-does-not-s`) · **Card:** t_df522c24

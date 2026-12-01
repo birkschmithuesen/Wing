@@ -6,7 +6,7 @@ void main() {
   testWidgets(
     'Profiles shown sheet keeps Save reachable with many profiles',
     (tester) async {
-      // 1080x2520 at density 420 -> roughly 1.0 x 2.4 logical scale of 2.625.
+      // 1080x2520 physical px at density 420 (scale 2.625) -> 411 x 960 logical.
       tester.view.devicePixelRatio = 420 / 160;
       tester.view.physicalSize = const Size(1080, 2520);
       addTearDown(tester.view.reset);
@@ -51,11 +51,28 @@ void main() {
       final save = find.byKey(const Key('profiles-shown-save'));
       final screen = tester.view.physicalSize / tester.view.devicePixelRatio;
       expect(tester.getRect(save).bottom, lessThanOrEqualTo(screen.height));
+
+      // The last profile starts below the fold: it must not be hit-testable
+      // until the list is scrolled, so a non-scrolling list cannot pass.
+      final last = find.byKey(const Key('profiles-shown-profile-29'));
+      expect(last.hitTestable(), findsNothing);
+      await tester.scrollUntilVisible(
+        last,
+        200,
+        scrollable: find.descendant(
+          of: find.byKey(const Key('profiles-shown-list')),
+          matching: find.byType(Scrollable),
+        ),
+      );
+      expect(last.hitTestable(), findsOneWidget);
+      await tester.tap(last);
+      await tester.pumpAndSettle();
+
       await tester.tap(save);
       await tester.pumpAndSettle();
 
       expect(tester.takeException(), isNull);
-      expect(result, {'profile-0'});
+      expect(result, {'profile-0', 'profile-29'});
     },
   );
 }
