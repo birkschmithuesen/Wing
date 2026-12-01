@@ -7581,6 +7581,24 @@ class ProfileWorkspaceController extends ChangeNotifier {
           await chat.composer.finishCommand(draftRevision);
           break;
         }
+        if (name == 'reload') {
+          final parts = argument.toLowerCase().split(RegExp(r'\s+'));
+          if (parts.first == 'mcp') {
+            final confirm = parts.length == 2 && parts.last == 'now';
+            if (parts.length > 1 && !confirm) {
+              throw StateError('Use /reload mcp or /reload mcp now.');
+            }
+            if (await _reloadChatMcp(
+              chat,
+              resource,
+              commandRuntime,
+              confirm: confirm,
+            )) {
+              await chat.composer.finishCommand(draftRevision);
+            }
+            break;
+          }
+        }
         // Session navigation belongs to the phone; slash workers own a different
         // CLI session and must never create, rename or select it on our behalf.
         if (await _localCommand(chat, name, argument)) {
@@ -7708,6 +7726,58 @@ class ProfileWorkspaceController extends ChangeNotifier {
       chat._runtime.finishCommand();
       await chat.composer.saveWork();
       _changed();
+    }
+  }
+
+  Future<bool> _reloadChatMcp(
+    ProfileChat chat,
+    ProfileWorkspaceData resource,
+    String runtime, {
+    required bool confirm,
+  }) async {
+    bool canDispatch() =>
+        !_closed &&
+        !switching &&
+        identical(current, resource) &&
+        identical(resource.chat, chat) &&
+        chat.runtime.runtimeId == runtime &&
+        chat.readOnlyReason == null &&
+        identical(_commandOwner(chat), resource);
+
+    final Map<String, dynamic> result;
+    try {
+      result = await resource.gateway.reloadMcp(
+        sessionId: runtime,
+        confirm: confirm,
+        canDispatch: canDispatch,
+        onDispatched: chat._runtime.beginCommandDispatch,
+      );
+    } finally {
+      chat._runtime.finishCommandDispatch();
+    }
+    if (!canDispatch()) {
+      throw StateError(
+        'Chat changed. Check the MCP tools before reloading again.',
+      );
+    }
+    final message = result['message'];
+    if (message is! String || message.trim().isEmpty) {
+      throw const FormatException(
+        'Hermes did not report the MCP reload result.',
+      );
+    }
+    switch (result['status']) {
+      case 'confirm_required' when !confirm:
+        chat.reading.appendCommandNotice(
+          '$message\nSend /reload mcp now to confirm.',
+          command: '/reload mcp',
+        );
+        return false;
+      case 'reloaded':
+        chat.reading.appendCommandNotice(message, command: '/reload mcp');
+        return true;
+      default:
+        throw const FormatException('Hermes did not confirm the MCP reload.');
     }
   }
 

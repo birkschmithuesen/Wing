@@ -98,6 +98,10 @@ failure, recovery and departure. It retains the draft and checks the popover's
 keyboard bounds in both themes and text sizes. See the
 [context recipe](model-selection.md#driving-it-with-wing-harnesses).
 
+For `journeys.conversation`, use the [slash recipe](composer-references.md#driving-it-with-wing-harnesses)
+to check argument completion for the captured profile and MCP reload from the
+composer.
+
 For `journeys.conversation`, the existing Android cases
 `subagents goals and background work keep their chat owner` and
 `completed child stays in current work while the parent streams` open child

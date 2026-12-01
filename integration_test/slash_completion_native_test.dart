@@ -215,7 +215,7 @@ void main() {
         expect(chat.composer.observation.text, '/approvals ');
 
         final failed = find
-            .text('Could not load commands. Tap to retry.')
+            .text('Could not load commands.')
             .evaluate()
             .isNotEmpty;
         final name =
@@ -230,15 +230,16 @@ void main() {
         frame.dispose();
         final directory = await getExternalStorageDirectory();
         await File('${directory!.path}/$name.png').writeAsBytes(bytes);
-        expect(
-          find.text('Could not load commands. Tap to retry.'),
-          findsNothing,
-        );
+        expect(find.text('Could not load commands.'), findsNothing);
         expect(
           host.commandCalls
               .singleWhere((call) => call.$1 == 'complete.slash')
               .$2,
-          {'session_id': chat.runtime.runtimeId, 'text': '/approvals '},
+          {
+            'session_id': chat.runtime.runtimeId,
+            'text': '/approvals ',
+            'profile': chat.key.workspace.profileName,
+          },
         );
         expect(
           host.commandCalls.where((call) => call.$1 == 'prompt.submit'),

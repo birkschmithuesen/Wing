@@ -944,12 +944,12 @@ class ProfileGateway {
     return result;
   }
 
-  /// Reload is process-wide. Its stock schema forbids a profile parameter;
-  /// this gateway provides the connection, not the operation's scope.
+  /// A chat reload also asks the canonical owner to refresh its tool policy.
   Future<Map<String, dynamic>> reloadMcp({
     required bool confirm,
     required bool Function() canDispatch,
     required void Function() onDispatched,
+    String? sessionId,
   }) async {
     await connect();
     if (!canDispatch()) {
@@ -960,6 +960,9 @@ class ProfileGateway {
       );
     }
     onDispatched();
+    if (sessionId != null) {
+      return call('reload.mcp', {'session_id': sessionId, 'confirm': confirm});
+    }
     return _rpc('reload.mcp', {'confirm': confirm});
   }
 
@@ -1064,12 +1067,11 @@ class ProfileGateway {
     return call('plugins.manage', params);
   }
 
-  /// Stock completion derives profile and workspace from the owning session.
-  /// An additional profile is unnecessary for an existing owned runtime.
+  /// The canonical gateway routes by profile before looking up the session.
   Future<Map<String, dynamic>> completeSlash({
     required String sessionId,
     required String text,
-  }) => _rpc('complete.slash', {'session_id': sessionId, 'text': text});
+  }) => call('complete.slash', {'session_id': sessionId, 'text': text});
 
   Future<Map<String, dynamic>> post(
     String endpoint, [

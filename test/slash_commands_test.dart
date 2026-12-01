@@ -145,18 +145,16 @@ class CommandHost extends Host {
           return await backgroundRespond?.call(params) ??
               {'task_id': backgroundTaskIds.removeAt(0)};
         }
-        // Stock accepts text plus session_id/profile; an owned runtime supplies
-        // the profile/workspace, so no additional profile is needed here.
-        // Verified at upstream f42f579cf8bac4918ac9599bece71618afadd846:
-        // tui_gateway/contracts/profiles_vault_complete_foreign_subagents.py.
+        if (method == 'reload.mcp') {
+          return respond!(method, params);
+        }
         if (method == 'complete.slash') {
-          if (params.keys.any(
-            (key) => !{'text', 'session_id', 'profile'}.contains(key),
-          )) {
+          if (params['profile'] != scope.profileName) {
             throw JsonRpcError(
               method,
-              'Extra inputs are not permitted',
-              code: 4000,
+              'not_found',
+              code: 4001,
+              reason: 'not_found',
             );
           }
           return await respond?.call(method, params) ??
@@ -1954,8 +1952,145 @@ void main() {
     },
   );
 
+  test(
+    'MCP reload asks for stock confirmation and reloads the captured chat',
+    () async {
+      host.readCatalog = (profile) async => {
+        ...host.catalog(profile),
+        'commands': {
+          '/reload': {'desktop': 'advanced'},
+        },
+      };
+      host.respond = (method, params) async {
+        expect(method, 'reload.mcp');
+        return params['confirm'] == true
+            ? {
+                'status': 'reloaded',
+                'message': 'MCP tools changed for the next turn.',
+              }
+            : {
+                'status': 'confirm_required',
+                'message': 'Reloading MCP refreshes this profile.',
+              };
+      };
+      chat.composer.editText('/reload mcp');
+      await controller.send(chat);
+
+      expect(chat.runtime.error, isNull);
+      expect(chat.composer.observation.text, '/reload mcp');
+      expect(
+        chat.reading.messages.single['content'],
+        contains('/reload mcp now'),
+      );
+      chat.composer.editText('/reload mcp now');
+      await controller.send(chat);
+
+      expect(chat.runtime.error, isNull);
+      expect(chat.composer.observation.text, isEmpty);
+      expect(
+        chat.reading.messages.last['content'],
+        'MCP tools changed for the next turn.',
+      );
+      expect(
+        host.commandCalls.where((c) => c.$1 == 'reload.mcp').map((c) => c.$2),
+        [
+          {'profile': 'a', 'session_id': 'a-runtime', 'confirm': false},
+          {'profile': 'a', 'session_id': 'a-runtime', 'confirm': true},
+        ],
+      );
+      expect(
+        host.commandCalls.where(
+          (c) => {
+            'command.dispatch',
+            'slash.exec',
+            'prompt.submit',
+          }.contains(c.$1),
+        ),
+        isEmpty,
+      );
+    },
+  );
+
+  for (final outcome in ['reloaded', 'refused', 'departed']) {
+    testWidgets('MCP reload shows progress through $outcome', (tester) async {
+      final held = Completer<Map<String, dynamic>>();
+      host.respond = (method, params) async {
+        if (method == 'complete.slash') {
+          return {
+            'items': [],
+            'replace_from': (params['text'] as String).runes.length,
+          };
+        }
+        expect(method, 'reload.mcp');
+        return held.future;
+      };
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.dark),
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(
+              context,
+            ).copyWith(disableAnimations: outcome == 'refused'),
+            child: child!,
+          ),
+          home: ProfileWorkspaceScreen(controller: controller),
+        ),
+      );
+      final composer = find.byKey(const Key('profile-message-composer'));
+      const invocation = '/reload mcp now';
+      await tester.enterText(composer, invocation);
+      await tester.pump(const Duration(milliseconds: 250));
+      await tester.tap(find.byTooltip('Send'));
+      await tester.pump();
+      expect(find.text('Running command…'), findsOneWidget);
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(find.text('Running command…').hitTestable(), findsOneWidget);
+      expect(tester.widget<TextField>(composer).controller!.text, invocation);
+      expect(
+        host.commandCalls.where((call) => call.$1 == 'reload.mcp'),
+        hasLength(1),
+      );
+
+      if (outcome == 'departed') {
+        controller.showList();
+        await tester.pump();
+        expect(composer, findsNothing);
+      }
+      if (outcome == 'refused') {
+        held.completeError(JsonRpcError('reload.mcp', 'MCP reload refused.'));
+      } else {
+        held.complete({
+          'status': 'reloaded',
+          'message': 'MCP tools refreshed.',
+        });
+      }
+      await tester.pumpAndSettle();
+
+      expect(find.text('Running command…'), findsNothing);
+      expect(
+        chat.composer.observation.text,
+        outcome == 'reloaded' ? '' : invocation,
+      );
+      expect(
+        chat.reading.messages.where(
+          (row) => row['content'] == 'MCP tools refreshed.',
+        ),
+        hasLength(outcome == 'reloaded' ? 1 : 0),
+      );
+      if (outcome == 'refused') {
+        expect(find.textContaining('MCP reload refused.'), findsOneWidget);
+        expect(find.byTooltip('Send').hitTestable(), findsOneWidget);
+      }
+      expect(
+        host.commandCalls.where((call) => call.$1 == 'reload.mcp'),
+        hasLength(1),
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
+
   for (final restriction in {
-    'advanced': ['reload-mcp', 'curator', 'kanban'],
+    'advanced': ['reload', 'curator', 'kanban'],
     'settings': ['login'],
   }.entries) {
     for (final name in restriction.value) {
@@ -3322,8 +3457,16 @@ void main() {
           .where((call) => call.$1 == 'complete.slash')
           .map((call) => call.$2),
       [
-        {'session_id': chat.runtime.runtimeId, 'text': '/approvals '},
-        {'session_id': other.runtime.runtimeId, 'text': '/model '},
+        {
+          'session_id': chat.runtime.runtimeId,
+          'text': '/approvals ',
+          'profile': 'a',
+        },
+        {
+          'session_id': other.runtime.runtimeId,
+          'text': '/model ',
+          'profile': 'b',
+        },
       ],
     );
   });
@@ -3362,6 +3505,7 @@ void main() {
     expect(host.commandCalls.singleWhere((c) => c.$1 == 'complete.slash').$2, {
       'session_id': 'a-runtime',
       'text': '/approvals ',
+      'profile': 'a',
     });
     expect(host.commandCalls.where((c) => c.$1 == 'prompt.submit'), isEmpty);
     await tester.pumpWidget(const SizedBox.shrink());
