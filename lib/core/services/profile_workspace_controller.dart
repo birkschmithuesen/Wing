@@ -1547,15 +1547,15 @@ class ProfileWorkspaceController extends ChangeNotifier {
         limit: 20,
         inlineImages: false,
       );
-      preview ??= recentChatMessagePreview(page.rows);
+      // Older rows precede the silent tail; classify turns across pages.
+      seen = [...page.rows, ...seen];
+      preview ??= recentChatMessagePreview(seen);
       unread ??= _recentUnreadAnswer(
         page.rows,
         watermark,
         readThrough: localRead,
       );
       if (timeHidden) {
-        // Older rows precede the silent tail; classify the pair across pages.
-        seen = [...page.rows, ...seen];
         time = _latestMessageTime(seen);
         timeHidden = time == null;
       }
