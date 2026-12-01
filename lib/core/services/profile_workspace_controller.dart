@@ -1535,7 +1535,9 @@ class ProfileWorkspaceController extends ChangeNotifier {
         ? _recentUnreadAnswer(page.rows, watermark, readThrough: localRead)
         : false;
     var seen = page.rows;
-    while ((preview == null || unread == null || time == null) &&
+    // Only a silent tail hides the time; rows without timestamps never page.
+    var timeHidden = time == null && page.rows.any(_isSilentAssistantRow);
+    while ((preview == null || unread == null || timeHidden) &&
         page.nextOffset != null &&
         !_closed &&
         generation == _recentsGeneration) {
@@ -1551,10 +1553,11 @@ class ProfileWorkspaceController extends ChangeNotifier {
         watermark,
         readThrough: localRead,
       );
-      if (time == null) {
+      if (timeHidden) {
         // Older rows precede the silent tail; classify the pair across pages.
         seen = [...page.rows, ...seen];
         time = _latestMessageTime(seen);
+        timeHidden = time == null;
       }
     }
     return (time: time, preview: preview ?? '', unread: unread ?? false);

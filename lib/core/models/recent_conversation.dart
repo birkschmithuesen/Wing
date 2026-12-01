@@ -19,8 +19,22 @@ String recentMessageExcerpt(String text) => notificationTextLimit(
 
 /// Null means this saved page has no visible conversational message.
 String? recentChatMessagePreview(List<Map<String, dynamic>> messages) {
+  // A silence-marker turn (heartbeat NO_REPLY) is not a conversational
+  // message: skip the marker and the prompt that woke it.
+  var skipUser = false;
   for (final row in messages.reversed) {
     final message = TranscriptMessage.fromRow(row);
+    if (message.role == 'assistant' &&
+        isSilenceMarkerReply(message.text) &&
+        !isHiddenAnswerMessage(row)) {
+      skipUser = true;
+      continue;
+    }
+    if (skipUser && message.role == 'user') {
+      skipUser = false;
+      continue;
+    }
+    if (message.role != 'tool') skipUser = false;
     if (!{
           TranscriptMessageKind.dialogue,
           TranscriptMessageKind.steering,

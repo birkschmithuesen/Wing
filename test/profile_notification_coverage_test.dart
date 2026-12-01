@@ -7,7 +7,6 @@ import 'package:wing/core/models/profile_session_key.dart';
 import 'package:wing/core/services/app_preferences.dart';
 import 'package:wing/core/services/connection_access.dart';
 import 'package:wing/core/models/chat_list_status.dart';
-import 'package:wing/core/models/chat_notification_content.dart';
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
