@@ -15,6 +15,91 @@ Map<String, dynamic> connector({bool enabled = false}) => {
 
 void main() {
   test(
+    'tool access distinguishes zero tools from all and blocks a removed target',
+    () async {
+      final fixture = AdministrationFixture();
+      addTearDown(fixture.server.close);
+      final owner = ProfileConnectorsSession(
+        fixture.server.profile('personal'),
+      );
+      addTearDown(owner.dispose);
+      var policy = <String, dynamic>{'resources': false};
+      var removed = false;
+      final writes = <Map<String, dynamic>>[];
+      fixture.override = (method, path, query, body) async {
+        if (path == 'profiles') {
+          return {
+            'profiles': [
+              {'name': 'personal'},
+            ],
+          };
+        }
+        if (path == 'profiles/active') return {'current': 'personal'};
+        expect(query['profile'], 'personal');
+        switch ((method, path)) {
+          case ('GET', 'mcp/servers'):
+            return {
+              'servers': [
+                if (!removed) {...connector(enabled: true), 'tools': policy},
+              ],
+            };
+          case ('POST', 'mcp/servers/docs/test'):
+            return {
+              'ok': true,
+              'tools': [
+                {'name': 'read', 'description': ''},
+              ],
+            };
+          case ('GET', 'config'):
+            return {
+              'mcp_servers': {
+                if (!removed)
+                  'docs': {'url': 'https://example.test/mcp', 'tools': policy},
+              },
+            };
+          case ('PUT', 'config'):
+            final patch =
+                body!['config']['mcp_servers']['docs']['tools']
+                    as Map<String, dynamic>;
+            writes.add(patch);
+            policy = {...policy, ...patch};
+            return {'ok': true};
+          default:
+            throw StateError('Unexpected $method $path');
+        }
+      };
+      await owner.refresh();
+      final route = owner.openDetail('docs', signInOnOpen: false);
+      addTearDown(route.dispose);
+      final editor = owner.createToolAccess(route);
+      addTearDown(editor.dispose);
+
+      await editor.load();
+      expect(editor.allTools, isTrue);
+      editor.chooseAll(false);
+      editor.chooseTool('read', false);
+      expect(await editor.save(), isTrue);
+      expect(writes.single, {'include': <String>[], 'exclude': <String>[]});
+      expect(policy['resources'], isFalse);
+      editor.chooseAll(true);
+      expect(await editor.save(), isTrue);
+      expect(writes.last, {'include': null, 'exclude': <String>[]});
+
+      editor.chooseAll(false);
+      removed = true;
+      expect(await editor.save(), isFalse);
+      expect(writes, hasLength(2));
+      expect(
+        editor.error,
+        'Docs was removed while you were editing. Your selection is kept.',
+      );
+      expect(editor.allTools, isFalse);
+      expect(editor.canSave, isFalse);
+      expect(editor.canReview, isTrue);
+    },
+  );
+
+  test(
     'enable ACK survives malformed readback and never authorizes duplicate delivery',
     () async {
       final fixture = AdministrationFixture();

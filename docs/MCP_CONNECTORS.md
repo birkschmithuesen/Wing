@@ -1,6 +1,6 @@
 # MCP connector setup and sign-in
 
-Open **Hermes administration → MCP connectors** for the selected connection and profile.
+Open **Hermes administration → Access and connectors → MCP connectors** for the selected connection and profile.
 
 ## Add a connector
 
@@ -21,6 +21,16 @@ A configured callback remains authoritative. If the phone's callback port is occ
 Cancel closes the sign-in flow. If Hermes lacks the required sign-in support, Wing provides update guidance without upgrading the server automatically. Device-code and other unsupported remote sign-in methods provide instructions to complete login on the same server and profile.
 
 After external login, return to **Test connection**. Use **Reconnect MCP tools** below the list to apply configuration and sign-ins to existing chats. Its confirmation explains that it affects all server profiles and may increase token usage on the next message.
+
+## Choose tools for a profile
+
+In **MCP connectors**, open a configured connector and choose **Tool access**.
+**All tools** also allows future tools the connector exposes. **Selected tools**
+lets you search the list and choose which tools the profile can use. An empty
+selection allows zero server-native tools. If the connector changes while you're
+editing, Wing keeps your selection so you can review its latest settings.
+
+Use **Reconnect MCP tools** to apply the saved selection to existing chats.
 
 ## Cached runtime status
 
@@ -50,4 +60,4 @@ For directory requests, **Browse apps** opens Connected apps with suggestions fi
 
 A connector starts untested, shows progress while testing, then reports Connected or Connection failed. Expand **Available tools** for returned names and descriptions, or **Failure details** for the reported reason. A fresh test replaces the previous result.
 
-A connection check establishes access at that time, rather than proving that every tool action will succeed. Per-tool configuration changes are unavailable. See [Administration](ADMINISTRATION.md) for related profile settings and health checks.
+A connection check establishes access at that time. See [Administration](ADMINISTRATION.md) for related profile settings and health checks.

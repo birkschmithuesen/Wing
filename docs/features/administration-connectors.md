@@ -16,6 +16,7 @@ Feature ID: `administration-connectors`.
 - `administration-connectors.runtime` — Read cached runtime/authentication state
   without probing or launching a connector; retain explicit-test provenance.
 - `administration-connectors.configure` — Edit the captured connector.
+- `administration-connectors.tool-access` — Choose the MCP tools a profile can use from a configured connector.
 - `administration-connectors.authorize` — Complete or cancel its access flow.
 - `administration-connectors.recover` — Reconnect or retry without a stale setup taking over.
 - `administration-connectors.hosted-accounts` — Browse hosted apps; connect, name,
@@ -31,6 +32,14 @@ Test connection result. Sign in again identifies a cached authentication problem
 the existing sign-in action still requires a supported configured connector.
 Refresh connectors reads configuration and cached status with visible progress.
 A status-read failure keeps the last cached observation with an unavailable notice.
+
+Open **Tool access** on a configured connector's detail page. Use **All tools**
+to include current and future tools from the connector, or **Selected tools**
+to choose individual tools. Search by name or description and use the allowed-only
+filter to review the selection. A profile with zero selected native tools keeps
+an empty allowlist. Save checks the target and its current filter. If either has
+changed, review the latest settings with your draft still in place. Use
+**Reconnect MCP tools** to apply a saved policy to existing chats.
 
 For hosted apps, open Administration → Access and connectors → Connected apps,
 or the Manage capabilities menu in Skills and tools. Choose the add-link action
@@ -62,7 +71,7 @@ Preconditions: use the [shared baseline](../FEATURE_MAP.md#baseline-precondition
 - **Host boundary:** run the focused suites below; their supplied transport/platform responses limit the proof.
 
   ```sh
-  flutter test --no-pub test/profile_connectors_session_test.dart test/mcp_setup_test.dart test/mcp_oauth_test.dart test/administration_connector_health_test.dart test/connector_runtime_test.dart test/connectors_view_dependency_guard_test.dart
+  flutter test --no-pub test/profile_connectors_session_test.dart test/administration_mcp_test.dart test/studio_selection_test.dart test/mcp_setup_test.dart test/mcp_oauth_test.dart test/administration_connector_health_test.dart test/connector_runtime_test.dart test/connectors_view_dependency_guard_test.dart
   flutter test --no-pub test/hosted_connector_accounts_session_test.dart test/upstream_capabilities_ui_test.dart test/hosted_connection_request_test.dart
   ```
 
@@ -80,6 +89,11 @@ Preconditions: use the [shared baseline](../FEATURE_MAP.md#baseline-precondition
 A connector test may launch its configured program. External authorization requires a real configured account; host OAuth tests do not certify that service.
 
 Hosted connector accounts and MCP server configuration are different inventories.
+Tool access runs a connector discovery when opened or when reviewing a change.
+The pre-save read and the sparse save are separate Hermes requests. The preflight
+can detect an observed change since the editor opened. The confirmed readback
+checks the effective saved filter without claiming existing chats have reloaded it.
+
 An expired authorization is not an account deletion. A replaced account remains
 visible but cannot be reconnected. A lost mutation response never authorizes an
 automatic retry, and changing the selected profile never redirects a pending

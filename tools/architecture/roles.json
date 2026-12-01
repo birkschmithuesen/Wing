@@ -776,6 +776,11 @@
       "feature": "administration-connectors",
       "library": "lib/core/screens/administration/admin_mcp_setup_page.dart"
     },
+    "lib/core/screens/administration/admin_mcp_tool_access_page.dart": {
+      "role": "view",
+      "feature": "administration-connectors",
+      "library": "lib/core/screens/administration/admin_mcp_tool_access_page.dart"
+    },
     "lib/core/screens/administration/admin_memory_page.dart": {
       "role": "view",
       "feature": "administration-memory",
@@ -1595,6 +1600,11 @@
       "role": "application",
       "feature": "administration-connectors",
       "library": "lib/core/services/mcp_setup.dart"
+    },
+    "lib/core/services/mcp_tool_access_session.dart": {
+      "role": "application",
+      "feature": "administration-connectors",
+      "library": "lib/core/services/mcp_tool_access_session.dart"
     },
     "lib/core/services/media_preview_service.dart": {
       "role": "platform",

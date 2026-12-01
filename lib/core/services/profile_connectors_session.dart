@@ -6,6 +6,7 @@ import 'connection_manager.dart' show DashboardHttpException;
 import 'mcp_error.dart';
 import 'mcp_oauth.dart';
 import 'mcp_setup.dart';
+import 'mcp_tool_access_session.dart';
 import 'workspace_connection_failure.dart';
 import 'ws_client.dart';
 
@@ -153,6 +154,17 @@ class ProfileConnectorsSession extends ChangeNotifier {
       identical(route, _detail) &&
       state.canMutate &&
       connector(route)?.canConfigure == true;
+  McpToolAccessSession createToolAccess(ConnectorDetailRoute route) {
+    if (!canConfigure(route)) {
+      throw const AdministrationFailure('This connector cannot be edited.');
+    }
+    return McpToolAccessSession(
+      _profile,
+      route.name,
+      () => !_disposed && identical(_detail, route),
+    );
+  }
+
   McpSetupSession createSetup() {
     if (_disposed || !state.canMutate) {
       throw const AdministrationFailure(

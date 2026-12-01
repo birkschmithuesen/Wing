@@ -12,6 +12,7 @@ import '../../widgets/studio_action_label.dart';
 import '../../widgets/studio_error.dart';
 import '../../widgets/compact_switch.dart';
 import '../../theme/wing_theme.dart';
+import 'admin_mcp_tool_access_page.dart';
 import 'admin_widgets.dart';
 
 class AdminConnectorsPage extends StatefulWidget {
@@ -308,6 +309,20 @@ class _AdminConnectorDetailState extends State<AdminConnectorDetail> {
     _session.returnedFromSignIn(_route);
   }
 
+  Future<void> _openToolAccess() async {
+    final saved = await adminPush<bool>(
+      context,
+      (_) => AdminMcpToolAccessPage(
+        createSession: () => _session.createToolAccess(_route),
+      ),
+    );
+    if (!mounted || saved != true) return;
+    adminMessage(
+      context,
+      'Tool access saved. Reconnect MCP tools to apply it to existing chats.',
+    );
+  }
+
   Future<void> _test() => _session.test(
     _route,
     () => adminConfirm(
@@ -468,6 +483,22 @@ class _AdminConnectorDetailState extends State<AdminConnectorDetail> {
                   ),
               ],
             ),
+            if (_configuration?.canConfigure == true)
+              Padding(
+                padding: const EdgeInsets.only(top: WingSpacing.md),
+                child: AdminGroup(
+                  children: [
+                    AdminRow(
+                      title: 'Tool access',
+                      subtitle: 'Choose which tools this profile can use',
+                      icon: Icons.tune,
+                      onTap: _session.canConfigure(_route)
+                          ? _openToolAccess
+                          : null,
+                    ),
+                  ],
+                ),
+              ),
             if (_probe?.connected == true)
               ExpansionTile(
                 key: ObjectKey(_probe),

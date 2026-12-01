@@ -9394,6 +9394,11 @@
       "provenance": "tracked"
     },
     {
+      "path": "lib/core/screens/administration/admin_mcp_tool_access_page.dart",
+      "area": "lib",
+      "provenance": "tracked"
+    },
+    {
       "path": "lib/core/screens/administration/admin_memory_page.dart",
       "area": "lib",
       "provenance": "tracked"
@@ -10155,6 +10160,11 @@
     },
     {
       "path": "lib/core/services/mcp_setup.dart",
+      "area": "lib",
+      "provenance": "tracked"
+    },
+    {
+      "path": "lib/core/services/mcp_tool_access_session.dart",
       "area": "lib",
       "provenance": "tracked"
     },
@@ -16756,6 +16766,7 @@
         "lib/core/screens/administration/admin_identity_page.dart",
         "lib/core/screens/administration/admin_logs_page.dart",
         "lib/core/screens/administration/admin_mcp_setup_page.dart",
+        "lib/core/screens/administration/admin_mcp_tool_access_page.dart",
         "lib/core/screens/administration/admin_memory_page.dart",
         "lib/core/screens/administration/admin_navigation.dart",
         "lib/core/screens/administration/admin_operations_page.dart",
@@ -16832,6 +16843,7 @@
         "lib/core/services/image_clipboard.dart",
         "lib/core/services/mcp_oauth.dart",
         "lib/core/services/mcp_setup.dart",
+        "lib/core/services/mcp_tool_access_session.dart",
         "lib/core/services/media_preview_service.dart",
         "lib/core/services/microphone_permission.dart",
         "lib/core/services/native_notification_sink.dart",
@@ -17640,6 +17652,7 @@
         "lib/core/services/backend_update_channels.dart",
         "lib/core/services/backend_update_store.dart",
         "lib/core/services/hermes_cloud.dart",
+        "lib/core/services/mcp_tool_access_session.dart",
         "lib/core/services/profile_connection_identity.dart",
         "lib/core/services/turn_notification_service.dart",
         "test/hermes_cloud_test.dart",

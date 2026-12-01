@@ -10,6 +10,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:wing/core/screens/administration/admin_connectors_page.dart';
+import 'package:wing/core/screens/administration/admin_mcp_tool_access_page.dart';
 import 'package:wing/core/theme/wing_theme.dart';
 import 'package:wing/core/services/mcp_error.dart';
 import 'package:wing/core/screens/administration/admin_connector_routes.dart';
@@ -78,6 +79,187 @@ Future<void> testConnection(WidgetTester tester) async {
 }
 
 void main() {
+  for (final brightness in Brightness.values) {
+    for (final enlarged in [false, true]) {
+      testWidgets(
+        'tool checklist keeps its draft after a connector change (${brightness.name}, ${enlarged ? 'large' : 'normal'})',
+        (tester) async {
+          final fixture = fixtureWith({});
+          addTearDown(fixture.server.close);
+          final fallback = fixture.override!;
+          var url = 'https://example.test/mcp';
+          var filter = <String, dynamic>{
+            'include': ['list_*'],
+            'resources': false,
+          };
+          var writes = 0;
+          final firstProbe = Completer<Map<String, dynamic>>();
+          final saveGate = Completer<void>();
+          Map<String, dynamic> probe() => {
+            'ok': true,
+            'tools': [
+              {'name': 'list_issues', 'description': 'List all issues'},
+              {'name': 'create_issue', 'description': 'Create an issue'},
+            ],
+          };
+          fixture.override = (method, path, query, body) async {
+            if (path == 'mcp/servers' && method == 'GET') {
+              expect(query, {'profile': 'personal'});
+              return {
+                'servers': [
+                  {
+                    'name': 'aspire',
+                    'auth': 'oauth',
+                    'transport': 'http',
+                    'enabled': true,
+                    'source': 'config',
+                    'plugin': null,
+                    'tools': filter,
+                  },
+                ],
+              };
+            }
+            if (path == 'mcp/servers/aspire/test') {
+              expect(query, {'profile': 'personal'});
+              return firstProbe.isCompleted ? probe() : firstProbe.future;
+            }
+            if (path == 'config' && method == 'GET') {
+              expect(query, {
+                'profile': 'personal',
+                'include_defaults': 'false',
+              });
+              return {
+                'mcp_servers': {
+                  'aspire': {'url': url, 'tools': filter},
+                },
+              };
+            }
+            if (path == 'config' && method == 'PUT') {
+              writes++;
+              expect(query, {'profile': 'personal'});
+              expect(body, {
+                'profile': 'personal',
+                'config': {
+                  'mcp_servers': {
+                    'aspire': {
+                      'tools': {
+                        'include': ['create_issue', 'list_issues'],
+                        'exclude': <String>[],
+                      },
+                    },
+                  },
+                },
+              });
+              await saveGate.future;
+              filter = {
+                ...filter,
+                'include': ['create_issue', 'list_issues'],
+                'exclude': <String>[],
+              };
+              return {'ok': true};
+            }
+            return fallback(method, path, query, body);
+          };
+
+          tester.view.physicalSize = Size(enlarged ? 320 : 390, 844);
+          tester.view.devicePixelRatio = 1;
+          addTearDown(tester.view.reset);
+          await tester.pumpWidget(
+            MaterialApp(
+              debugShowCheckedModeBanner: false,
+              theme: wingTheme(brightness),
+              builder: (context, child) => MediaQuery(
+                data: MediaQuery.of(
+                  context,
+                ).copyWith(textScaler: TextScaler.linear(enlarged ? 2 : 1)),
+                child: RepaintBoundary(key: formFamilyCapture, child: child!),
+              ),
+              home: AdminConnectorDetail(
+                createRoute: () =>
+                    ProfileConnectorsSession.openStandaloneDetail(
+                      fixture.server.profile('personal'),
+                      'aspire',
+                    ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          final toolAccess = find.widgetWithText(ListTile, 'Tool access');
+          await tester.scrollUntilVisible(toolAccess, 150);
+          await tester.pumpAndSettle();
+          expect(tester.widget<ListTile>(toolAccess).onTap, isNotNull);
+          await tester.tap(toolAccess.hitTestable());
+          await tester.pump();
+          expect(
+            find.byType(AdminMcpToolAccessPage, skipOffstage: false),
+            findsOneWidget,
+          );
+          await tester.pump(const Duration(milliseconds: 300));
+          expect(find.byType(StudioLoading), findsOneWidget);
+          expect(find.text('Selected tools'), findsNothing);
+          firstProbe.complete(probe());
+          await tester.pumpAndSettle();
+          expect(find.text('1 allowed'), findsOneWidget);
+          final viewport = find
+              .descendant(
+                of: find.byType(CustomScrollView),
+                matching: find.byType(Scrollable),
+              )
+              .first;
+          final captureName = 'mcp-tool-access-${brightness.name}-$enlarged';
+          await captureFormFamily(tester, captureName);
+          await tester.scrollUntilVisible(
+            find.byType(TextField),
+            150,
+            scrollable: viewport,
+          );
+          await tester.enterText(find.byType(TextField), 'create');
+          await tester.pumpAndSettle();
+          expect(find.text('list_issues'), findsNothing);
+          await tester.scrollUntilVisible(
+            find.text('create_issue'),
+            140,
+            scrollable: viewport,
+          );
+          await tester.tap(find.text('create_issue'));
+          await tester.pumpAndSettle();
+          expect(find.text('2 allowed'), findsOneWidget);
+
+          url = 'https://replacement.example.test/mcp';
+          await tester.tap(find.byTooltip('Save tool access'));
+          await tester.pumpAndSettle();
+          expect(writes, 0);
+          expect(
+            find.text(
+              'Aspire changed while you were editing. Your selection is kept. '
+              'Review the latest settings before saving.',
+            ),
+            findsOneWidget,
+          );
+          expect(find.text('2 allowed'), findsOneWidget);
+          await captureFormFamily(tester, '$captureName-conflict');
+          await tester.ensureVisible(find.byTooltip('Review latest settings'));
+          await tester.tap(find.byTooltip('Review latest settings'));
+          await tester.pumpAndSettle();
+          expect(find.text('2 allowed'), findsOneWidget);
+          await tester.tap(find.byTooltip('Save tool access'));
+          await tester.pump();
+          expect(find.bySemanticsLabel('Saving tool access'), findsOneWidget);
+          saveGate.complete();
+          await tester.pumpAndSettle();
+          expect(writes, 1);
+          expect(tester.takeException(), isNull);
+          expect(
+            find.text(
+              'Tool access saved. Reconnect MCP tools to apply it to existing chats.',
+            ),
+            findsOneWidget,
+          );
+        },
+      );
+    }
+  }
+
   testWidgets(
     'connector probe uses accessible progress without repeated text',
     (tester) async {
