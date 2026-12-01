@@ -13,12 +13,11 @@ the README feature list current for every future change.
 
 ## 2026-12-01
 
-<<<<<<< HEAD
 ### Root-cause report: ~10 s to green, voice re-arm failures, state feedback
 - **What:** Added `docs/investigations/2026-12-wing-root-cause.md`, an evidence report with a clustered fix plan. Docs only, no product change.
 - **Why:** The ~10 s chat-open latency and the voice re-arm failures needed a measured cause before any fix card.
 - **Merge:** `44396a3e` · **Card:** t_cdba7ab7 (implementation t_020278df)
-=======
+
 ### Silence-marker replies (heartbeat NO_REPLY) no longer notify, mark unread or bump Recents
 - **What:** a completed turn whose whole reply is a silence marker now raises no notification on any path: the live
   completion was already silent, the recovered-result path (idle snapshot) still posted a neutral "updated" alert and
@@ -27,7 +26,6 @@ the README feature list current for every future change.
 - **Why:** every chat has a heartbeat whose turns mostly end in `NO_REPLY`; each raised a phone notification (Birk 2026-12-01).
 - **Merge commit:** the `--no-ff` merge of this entry into `voice-offline` (card t_6923d069)
 - **Card:** t_3874d152
->>>>>>> wing/t_3874d152-fix-wing-silence-marker-replies-heartbea
 
 ## 2026-11-29 (upstream merge)
 
