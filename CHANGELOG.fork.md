@@ -11,6 +11,19 @@ commit between that base and `origin/voice-offline` to date, newest first.
 See [AGENTS.md](AGENTS.md#fork-changelog) for the rule that keeps this file and
 the README feature list current for every future change.
 
+## 2026-12-01
+
+### The "Profiles shown" sheet scrolls and keeps its actions reachable
+- **What:** fix to the profile filter (t_e3531631). The sheet's profile checkboxes now sit in a `Flexible`
+  `ListView` (key `profiles-shown-list`); the title, "All profiles" switch and the Save/Cancel actions
+  (`profiles-shown-save`) stay pinned outside the scroll area inside `SafeArea`. The sheet class is now public
+  (`ProfileFilterSheet`, `@visibleForTesting`) so it can be pumped directly; all keys are unchanged.
+  `test/profile_filter_sheet_test.dart` pumps 30 profiles on a 1080x2520 @ 420 dpi surface, selects one and taps
+  Save.
+- **Why:** with 24+ profiles the plain `Column` grew taller than the screen and did not scroll, so "Save profiles
+  shown" was off-screen and the setting could not be saved.
+- **Merge:** pending (branch `wing/t_df522c24-fix-wing-profiles-shown-sheet-does-not-s`) · **Card:** t_df522c24
+
 ## 2026-11-29 (upstream merge)
 
 ### Merged upstream main 078a08f0 (1.4.2)
