@@ -4,6 +4,7 @@ import 'bots.dart';
 import 'transcript_reading.dart';
 import 'transcript_message.dart';
 import 'chat_notification_content.dart';
+import 'answer_versions.dart';
 
 /// Compact display text for the most recent message, including code-only
 /// replies. Excerpts preserve the beginning of the message, not its last sentence.
@@ -26,7 +27,8 @@ String? recentChatMessagePreview(List<Map<String, dynamic>> messages) {
           TranscriptMessageKind.refused,
           TranscriptMessageKind.botMessage,
         }.contains(message.kind) ||
-        message.text.trim().isEmpty) {
+        message.text.trim().isEmpty ||
+        (message.role == 'assistant' && isSilenceMarkerReply(message.text))) {
       continue;
     }
     return recentMessageExcerpt(message.text);

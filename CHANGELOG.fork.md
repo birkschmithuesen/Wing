@@ -11,6 +11,17 @@ commit between that base and `origin/voice-offline` to date, newest first.
 See [AGENTS.md](AGENTS.md#fork-changelog) for the rule that keeps this file and
 the README feature list current for every future change.
 
+## 2026-12-01
+
+### Silence-marker replies (heartbeat NO_REPLY) no longer notify, mark unread or bump Recents
+- **What:** a completed turn whose whole reply is a silence marker now raises no notification on any path: the live
+  completion was already silent, the recovered-result path (idle snapshot) still posted a neutral "updated" alert and
+  no longer does. Such turns also no longer mark the chat unread, no longer appear as its Recents preview, and neither
+  the marker nor the prompt that woke it moves the chat's Recents time. Failed/cancelled turns notify as before.
+- **Why:** every chat has a heartbeat whose turns mostly end in `NO_REPLY`; each raised a phone notification (Birk 2026-12-01).
+- **Merge commit:** pending (set at merge)
+- **Card:** t_3874d152
+
 ## 2026-11-29 (upstream merge)
 
 ### Merged upstream main 078a08f0 (1.4.2)
