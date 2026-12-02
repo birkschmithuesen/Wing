@@ -12,7 +12,8 @@ Edits to upstream-owned files need Birk's go (see [AGENTS.md](AGENTS.md#fork-not
   `_refreshSessions`), instead of only after them. It does so only when the
   profile has unrestored pending chats and the attempt is not a retry of a
   recovery that visibly failed (that retry keeps its progress shown to the end).
-- **Upstream issue:** pending (Birk posts it)
+- **Upstream issue:** https://github.com/tarkilhk/Wing/issues/120
+- **Upstream PR:** pending (opened by the merger after review; URL goes here)
 - **PR-candidate branch:** `upstream-fix/led-not-held-by-pending-restore`
 - **Fork merge commit:** pending - merger fills in
 - **Drop condition:** remove when upstream contains the behaviour that the
