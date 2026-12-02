@@ -15,15 +15,22 @@ the README feature list current for every future change.
 
 ### Empty heartbeat replies no longer push "Reply ready"
 - **What:** a fork-owned filter (`lib/fork/silent_turn_notice_filter.dart`) wraps the controller's `onAttention`
-  boundary in `lib/main.dart` and drops any "Reply ready" notice whose excerpt is empty (the
-  "Open the chat to read the reply." fallback) or a silence marker (`NO_REPLY` arrives as `NOREPLY` after excerpt
+  boundary in `lib/main.dart` and drops a "Reply ready" notice when the turn's final text was empty (the
+  "Open the chat to read the reply." fallback preview AND `focus.kind == 'status'`, which `_settleTurn` sets exactly
+  for an empty final text) or when the excerpt is a silence marker (`NO_REPLY` arrives as `NOREPLY` after excerpt
   cleaning). Failed, stopped, input-needed and "Chat updated" notices pass unchanged. No upstream core file changed.
+  Rework t_30b4d148: the first version dropped every fallback preview, which also swallowed real replies that are
+  only a code block, a URL, an image or `<think>`; those carry focus `answer` and push again. Without focus `status`
+  (side-question or no-focus notices) the notice is delivered. A WingApp widget test
+  (`test/fork/silent_turn_wiring_test.dart`) now proves the `main.dart` hook. Known gap, follow-up card: group room
+  answers (`onGroupAnswer`) are not filtered, so a `NO_REPLY` group message still announces
+  (`test/fork/silent_turn_group_answer_test.dart`).
 - **Why:** on 2026-12-02 three heartbeat chats showed "Reply ready · Open the chat to read the reply." although the
   silence-marker fix (t_3874d152) was installed: the live completion
   (`profile_workspace_controller.dart` `_settleTurn`, `ChatNotificationContent.reply(finalText)` → `_deliverNotification`)
   only treats marker text as silent, and the turn's final text was empty.
 - **Merge commit:** the `--no-ff` merge of this entry into `voice-offline` (hash pending)
-- **Card:** t_9b8a39ab
+- **Card:** t_9b8a39ab, rework t_30b4d148
 
 ## 2026-12-01
 
