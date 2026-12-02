@@ -72,7 +72,7 @@ import 'core/screens/app_settings_content.dart';
 import 'core/widgets/config_backup_card.dart';
 import 'core/widgets/config_backup_actions.dart';
 import 'core/services/diagnostic_export.dart';
-import 'fork/silent_turn_notice_filter.dart'; // ignore: unused_import
+import 'fork/silent_turn_notice_filter.dart'; // Fork (Wing Voice)
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -455,7 +455,7 @@ class WingAppState extends State<WingApp> with WidgetsBindingObserver {
             gatewayFactory: widget.gatewayFactory == null
                 ? null
                 : (scope) => widget.gatewayFactory!(connection, scope),
-            onAttention: _chatNotices.receiveNotice,
+            onAttention: silentTurnNoticeFilter(_chatNotices.receiveNotice),
             onOperationalError: _observeOperationalError,
             onNotificationInputs: _chatNotices.receiveInputs,
             notificationResultFor: _chatNotices.focusFor,
