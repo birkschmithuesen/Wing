@@ -11172,6 +11172,9 @@ class ProfileWorkspaceController extends ChangeNotifier {
         'attempt': resource._reconnectAttempt,
       },
     );
+    // A retry of a recovery that visibly failed keeps showing its progress to
+    // the end; an unattended attempt must not hold the indicator.
+    final retryingFailure = connectionStatus.recoveryProblem != null;
     connectionStatus.beginRecovery(resource.scope.profileName);
     _changed();
     var retry = false;
@@ -11289,6 +11292,14 @@ class ProfileWorkspaceController extends ChangeNotifier {
       // reconnect attempt, same as when this refresh was awaited inline.
       if (deferredVisibleHistory != null) await deferredVisibleHistory;
       if (_closed || resource._restartReconnect) return;
+      // The socket and the visible chat are live. Restoring pending chats and
+      // refreshing the session list can take many seconds; they must not hold
+      // the connection indicator on "Reconnecting". A failure below still
+      // reschedules the reconnect through the catch block.
+      if (!retryingFailure &&
+          _unrestoredPending.any((key) => key.workspace == resource.scope)) {
+        connectionStatus.endRecovery(resource.scope.profileName);
+      }
       resumedChats.addAll(await _restorePendingForResource(resource));
       if (_closed || resource._restartReconnect) return;
       logRecoveryStep('pending_restored');
