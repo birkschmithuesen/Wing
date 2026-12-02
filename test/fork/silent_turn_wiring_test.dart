@@ -74,6 +74,10 @@ void main() {
     await tester.pumpAndSettle();
     final controller = await app.currentState!.profileController(connection);
     final chat = await controller.createChat(canDispatch: () => true);
+    // A reply to the chat on screen is suppressed (visible && current), so
+    // leave it: the turn then completes in the background like a heartbeat.
+    controller.showList();
+    await tester.pumpAndSettle();
 
     Future<void> turn(String text) async {
       chat.composer.editText('work');
