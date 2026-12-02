@@ -91,6 +91,33 @@ void main() {
       expect(cues, 1);
     },
   );
+  for (final text in ['', '  ', 'NO_REPLY']) {
+    test('group answer with "$text" text posts no Reply ready alert', () async {
+      final target = GroupNotificationTarget(
+        WorkspaceScope(
+          connectionId: 'home',
+          connectionIdentity: 'owner',
+          profileName: 'default',
+        ),
+        'room',
+      );
+      var cues = 0;
+      notices.activity.addListener(() => cues++);
+      await notices.receiveGroupAnswer(
+        GroupAnswerNotification(
+          target: target,
+          title: 'Discussion',
+          instance: 'Home',
+          sequence: 388,
+          text: text,
+        ),
+      );
+      expect(sink.shown, isEmpty);
+      expect(cues, 0);
+      expect(notices.resultFor(jsonEncode(target.toJson())), isNull);
+    });
+  }
+
   test(
     'queued replay retries a failed first delivery without repeating its cue',
     () async {
