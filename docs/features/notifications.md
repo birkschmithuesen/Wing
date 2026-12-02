@@ -6,7 +6,7 @@ Feature ID: `notifications`.
 
 ## Sub-features
 
-- `notifications.route` — Open the exact notification owner. Reply alerts show the beginning of the answer, including answers longer than the screen, after formatted content settles. A turn whose entire final reply is a silence marker (`NO_REPLY`, `[SILENT]` and the plugin's other mirrored forms) never raises a reply alert, live or recovered, independent of bot-mode title or envelope detection on the triggering message. Such a silent turn also leaves the chat read, with its preview and Recents position unchanged (the marker and the heartbeat prompt that woke it are not activity).
+- `notifications.route` — Open the exact notification owner. Reply alerts show the beginning of the answer, including answers longer than the screen, after formatted content settles. A turn whose entire final reply is a silence marker (`NO_REPLY`, `[SILENT]` and the plugin's other mirrored forms) never raises a reply alert, live or recovered, independent of bot-mode title or envelope detection on the triggering message. A successful turn whose final reply is empty (no displayable excerpt) is equally silent: the fork's attention filter (`lib/fork/silent_turn_notice_filter.dart`, wired at `onAttention` in `lib/main.dart`) drops any "Reply ready" notice whose excerpt is empty or a silence marker; failed, stopped, input-needed and "Chat updated" notices pass. Such a silent turn also leaves the chat read, with its preview and Recents position unchanged (the marker and the heartbeat prompt that woke it are not activity).
 - `notifications.act` — Answer a supported request without duplication, retaining its exact request and turn identity. Review uses the same exact subject and request details as normal, bot and group chats, while keeping the selected approval scope explicit. Folder/site grants open in Wing, show the sandbox lifetime, and reject a decision if the captured target or request changes during recovery. Direct Deny remains available without a reason; open the conversation to include an optional denial reason.
 - `notifications.settle` — Seeing a saved answer clears a newly recorded reply notice even when that viewport already recorded its read receipt. Keep read, dismissed and restored notices consistent.
 - `notifications.monitor` — Watch ongoing work in a compact summary of up to
@@ -37,7 +37,7 @@ Preconditions: use the [shared baseline](../FEATURE_MAP.md#baseline-precondition
 - **Host boundary:** run the focused suites below; their supplied transport/platform responses limit the proof.
 
   ```sh
-  flutter test --no-pub test/notification_answer_visibility_test.dart test/group_notification_session_test.dart test/profile_notification_coverage_test.dart test/app_notification_routing_test.dart test/notification_approval_review_test.dart test/native_prompt_controller_test.dart
+  flutter test --no-pub test/notification_answer_visibility_test.dart test/group_notification_session_test.dart test/profile_notification_coverage_test.dart test/app_notification_routing_test.dart test/notification_approval_review_test.dart test/native_prompt_controller_test.dart test/fork/silent_turn_notice_filter_test.dart
   ```
 
   The queued native cold-tap case includes the notification device fixture's
