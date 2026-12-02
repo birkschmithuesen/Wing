@@ -2821,6 +2821,11 @@
       "feature": "connections",
       "library": "lib/fork/network_gate.dart"
     },
+    "lib/fork/silent_turn_notice_filter.dart": {
+      "role": "application",
+      "feature": "notifications",
+      "library": "lib/fork/silent_turn_notice_filter.dart"
+    },
     "lib/fork/transient_send.dart": {
       "role": "application",
       "feature": "voice",
