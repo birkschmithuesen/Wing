@@ -2822,7 +2822,7 @@
       "library": "lib/fork/network_gate.dart"
     },
     "lib/fork/silent_turn_notice_filter.dart": {
-      "role": "domain",
+      "role": "application",
       "feature": "notifications",
       "library": "lib/fork/silent_turn_notice_filter.dart"
     },
