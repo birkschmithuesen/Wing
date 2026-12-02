@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:wing/core/models/chat_notification_content.dart';
 import 'package:wing/core/models/hermes_profile.dart';
+import 'package:wing/core/models/notification_focus.dart';
 import 'package:wing/core/models/profile_session_key.dart';
 import 'package:wing/core/models/turn_failure.dart';
 import 'package:wing/core/services/profile_workspace_controller.dart';
@@ -19,38 +20,95 @@ void main() {
     's',
   );
 
-  ProfileNotification notice(ChatNotificationContent content) =>
-      ProfileNotification(
-        key: key,
-        title: 'Chat',
-        connectionLabel: 'Host',
-        content: content,
-      );
+  ProfileNotification notice(
+    ChatNotificationContent content, {
+    NotificationFocus? focus,
+  }) => ProfileNotification(
+    key: key,
+    title: 'Chat',
+    connectionLabel: 'Host',
+    content: content,
+    focus: focus,
+  );
+
+  const status = NotificationFocus('status', 'e1');
+  const answer = NotificationFocus('answer', 'e1');
 
   Future<List<ProfileNotification>> deliver(
-    ChatNotificationContent content,
-  ) async {
+    ChatNotificationContent content, {
+    NotificationFocus? focus,
+  }) async {
     final seen = <ProfileNotification>[];
     final attention = silentTurnNoticeFilter((value) async {
       seen.add(value);
     });
-    await attention(notice(content));
+    await attention(notice(content, focus: focus));
     return seen;
   }
 
   group('drops silent successful replies', () {
+    // _settleTurn marks an empty final text with focus kind 'status'.
+    for (final text in ['', '   ']) {
+      test('reply(${text.isEmpty ? '""' : '"   "'}) with status focus', () async {
+        expect(
+          await deliver(ChatNotificationContent.reply(text), focus: status),
+          isEmpty,
+        );
+      });
+    }
     for (final text in [
-      '',
-      '   ',
       'NO_REPLY',
       '.NO_REPLY',
       'no reply',
       '[SILENT]',
     ]) {
-      test('reply(${text.isEmpty ? '""' : text})', () async {
-        expect(await deliver(ChatNotificationContent.reply(text)), isEmpty);
+      test('marker $text with answer focus', () async {
+        expect(
+          await deliver(ChatNotificationContent.reply(text), focus: answer),
+          isEmpty,
+        );
       });
     }
+  });
+
+  group('real replies whose visible text is empty still push', () {
+    // notificationPlainText strips these, so reply() falls back to the same
+    // 'Open the chat to read the reply.' preview as an empty reply. Only the
+    // focus kind ('answer' for non-empty final text) tells them apart.
+    for (final text in [
+      '```\nflutter build apk\n```',
+      'https://example.com/report.pdf',
+      '![chart](https://example.com/c.png)',
+      '<think>x</think>',
+    ]) {
+      test(text.replaceAll('\n', ' '), () async {
+        final seen = await deliver(
+          ChatNotificationContent.reply(text),
+          focus: answer,
+        );
+        expect(seen, hasLength(1));
+      });
+    }
+  });
+
+  group('empty fallback preview without status focus', () {
+    // Decision: deliver. The side-question path (_completeTaskDelivery) can
+    // call reply('') with focus null (no task id) or 'side'/'background' when
+    // the response text is blank; the chat then shows 'No response text was
+    // returned.', a real event. Without focus 'status' we cannot prove the
+    // notice is a silent heartbeat turn, so it must not be dropped.
+    test('reply("") without focus', () async {
+      expect(await deliver(ChatNotificationContent.reply('')), hasLength(1));
+    });
+    test('reply("") with side focus', () async {
+      expect(
+        await deliver(
+          ChatNotificationContent.reply(''),
+          focus: const NotificationFocus('side', 't1'),
+        ),
+        hasLength(1),
+      );
+    });
   });
 
   group('passes everything else', () {
