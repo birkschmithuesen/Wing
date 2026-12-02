@@ -11,6 +11,20 @@ commit between that base and `origin/voice-offline` to date, newest first.
 See [AGENTS.md](AGENTS.md#fork-changelog) for the rule that keeps this file and
 the README feature list current for every future change.
 
+## 2026-12-02
+
+### Empty heartbeat replies no longer push "Reply ready"
+- **What:** a fork-owned filter (`lib/fork/silent_turn_notice_filter.dart`) wraps the controller's `onAttention`
+  boundary in `lib/main.dart` and drops any "Reply ready" notice whose excerpt is empty (the
+  "Open the chat to read the reply." fallback) or a silence marker (`NO_REPLY` arrives as `NOREPLY` after excerpt
+  cleaning). Failed, stopped, input-needed and "Chat updated" notices pass unchanged. No upstream core file changed.
+- **Why:** on 2026-12-02 three heartbeat chats showed "Reply ready · Open the chat to read the reply." although the
+  silence-marker fix (t_3874d152) was installed: the live completion
+  (`profile_workspace_controller.dart` `_settleTurn`, `ChatNotificationContent.reply(finalText)` → `_deliverNotification`)
+  only treats marker text as silent, and the turn's final text was empty.
+- **Merge commit:** the `--no-ff` merge of this entry into `voice-offline` (hash pending)
+- **Card:** t_9b8a39ab
+
 ## 2026-12-01
 
 ### Root-cause report: ~10 s to green, voice re-arm failures, state feedback
