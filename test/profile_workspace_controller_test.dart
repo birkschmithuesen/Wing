@@ -5599,6 +5599,59 @@ void main() {
     },
   );
 
+  // t_83c97b50: a cold start with one running (pending) chat kept the
+  // connection LED on "Reconnecting" until that chat's resume/history read and
+  // the session-list refresh finished (21-31 s on device). The LED reports the
+  // connection; pending restoration continues behind it.
+  testWidgets(
+    'connection is connected while a pending chat restore is still held; '
+    'the chat then restores and its queue drains',
+    (tester) async {
+      await ComposerDraftStore(
+        preferences,
+        connectionIdentity: 'original-settings',
+      ).write(
+        profileName: 'a',
+        sessionId: 'same',
+        text: '',
+        attachments: const [],
+        queuedPrompts: [QueuedPromptDraft(text: 'queued after restore')],
+      );
+      final delay = Completer<void>();
+      host
+        ..running = false
+        ..resumeStarted = Completer<void>()
+        ..resumeDelay = delay;
+      final restoring = restorePendingFixture();
+      await host.resumeStarted!.future;
+      expect(
+        controller.connectionStatus.phase,
+        ServerConnectionPhase.connected,
+        reason: 'the socket is ready; a held pending-chat resume must not '
+            'keep the connection LED on Reconnecting',
+      );
+      expect(host.calls.where((call) => call.$2 == 'prompt.submit'), isEmpty);
+      delay.complete();
+      await restoring;
+      // The restore finishes behind the connected indicator, so let it settle.
+      for (var i = 0; i < 20; i++) {
+        if (host.calls.any((call) => call.$2 == 'prompt.submit')) break;
+        await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      expect(
+        controller.connectionStatus.phase,
+        ServerConnectionPhase.connected,
+      );
+      expect(controller.current!.chats['same']!.reading.messages, isNotEmpty);
+      expect(
+        host.calls.where((call) => call.$2 == 'prompt.submit'),
+        hasLength(1),
+        reason: 'the queued follow-up still drains after the restore',
+      );
+    },
+  );
+
   for (final recovery in ['retry', 'foreground', 'automatic']) {
     testWidgets('failed pending chat restoration recovers on $recovery', (
       tester,
