@@ -154,6 +154,11 @@ bool _isSilenceEdgePunctuation(String char) {
   return _silencePunctuation.hasMatch(char);
 }
 
+/// True when a successful reply has nothing to announce: blank text (a silent
+/// heartbeat turn can end with an empty final) or a pure silence marker.
+bool hasNothingToAnnounce(String text) =>
+    text.trim().isEmpty || isSilenceMarkerReply(text);
+
 /// True only when the whole reply is a silence marker (after trimming
 /// whitespace and edge punctuation like `.NO_REPLY` / `*NO_REPLY*`,
 /// case-insensitive). Prose that mentions a marker is not one.

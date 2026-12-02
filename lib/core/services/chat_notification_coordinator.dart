@@ -5,6 +5,7 @@ import 'dart:convert';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../models/answer_versions.dart';
 import '../models/app_preferences.dart';
 import '../models/chat_notification_content.dart';
 import '../models/notification_focus.dart';
@@ -238,13 +239,16 @@ class ChatNotificationCoordinator {
       _activeApplication.receive(value);
   Future<void> receiveInputs(ProfileInputNotification value) =>
       _activeApplication.receiveInputs(value);
-  Future<void> receiveGroupAnswer(GroupAnswerNotification value) => result(
-    chat: jsonEncode(value.target.toJson()),
-    title: value.title,
-    scope: '${value.instance} / Group',
-    focus: NotificationFocus('answer', '${value.sequence}'),
-    content: ChatNotificationContent.reply(value.text),
-  );
+  Future<void> receiveGroupAnswer(GroupAnswerNotification value) =>
+      hasNothingToAnnounce(value.text)
+      ? Future<void>.value()
+      : result(
+          chat: jsonEncode(value.target.toJson()),
+          title: value.title,
+          scope: '${value.instance} / Group',
+          focus: NotificationFocus('answer', '${value.sequence}'),
+          content: ChatNotificationContent.reply(value.text),
+        );
   Future<void> receiveGroupInputs(GroupInputNotification value) {
     final chat = jsonEncode(value.target.toJson());
     return _serialize(() async {

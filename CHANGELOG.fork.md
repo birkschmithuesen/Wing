@@ -11,6 +11,21 @@ commit between that base and `origin/voice-offline` to date, newest first.
 See [AGENTS.md](AGENTS.md#fork-changelog) for the rule that keeps this file and
 the README feature list current for every future change.
 
+## 2026-12-02
+
+### Silent heartbeat turns no longer raise an empty "Reply ready" push
+- **What:** A successful turn whose final text is blank (not only a `NO_REPLY`
+  marker) now posts no reply alert. New shared `hasNothingToAnnounce` (blank or
+  silence marker) guards the live completion path
+  (`profile_workspace_controller.dart`, `silenceOnlyReply`), the side-question /
+  background-task result path (`_completeTaskDelivery`) and the group answer path
+  (`ChatNotificationCoordinator.receiveGroupAnswer`). Recovered results already
+  skipped blank/marker answers. Failed and cancelled turns keep their alerts.
+- **Why:** `isSilenceMarkerReply("")` is false, so an empty final text fell
+  through to `ChatNotificationContent.reply("")` and showed "Reply ready · Open
+  the chat to read the reply." for heartbeat turns answered silently.
+- **Merge commit:** `<merge-hash-pending>` — card `t_9b8a39ab`.
+
 ## 2026-11-17
 
 ### Scheduled-tasks admin timers stop ticking on pause instead of only gating their callback, plus a background wake-up watchdog

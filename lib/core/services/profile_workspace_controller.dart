@@ -8209,6 +8209,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
         ),
       );
     }
+    if (hasNothingToAnnounce(response)) return;
     _notify(
       chat,
       ChatNotificationContent.reply(response),
@@ -9811,11 +9812,12 @@ class ProfileWorkspaceController extends ChangeNotifier {
       chat.composer.recordRuntimeFailure();
     }
     final finalText = chat.reading.completionText(completion);
-    // A silence-marker-only reply (e.g. a heartbeat NO_REPLY) is a turn with
-    // nothing to say, independent of bot-mode title or envelope detection on
-    // the triggering message. Never push it as a full chat notification.
+    // A silence-marker-only or empty reply (e.g. a heartbeat NO_REPLY) is a
+    // turn with nothing to say, independent of bot-mode title or envelope
+    // detection on the triggering message. Never push it as a full chat
+    // notification.
     final silenceOnlyReply =
-        !failed && !cancelled && isSilenceMarkerReply(finalText);
+        !failed && !cancelled && hasNothingToAnnounce(finalText);
     final excerptStarted = CompletionDiagnostics.enabled
         ? CompletionDiagnostics.start()
         : 0;
