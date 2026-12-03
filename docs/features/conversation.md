@@ -213,6 +213,11 @@ keeps the draft. Sending remains unavailable until normal attachment succeeds.
 If the chat is open in another app, close it there, then use Retry. The refusal
 alone does not prove another app holds it; Hermes can also fail to verify its
 ownership records. Wing does not force ownership away from another process.
+The same holds when the refusal (a not-owned or ownership-coordination
+`session.resume`) arrives while the connection recovers in the background: that
+one chat stays readable with the explanation and Retry, and the server header
+stays Connected instead of showing "Conversation unavailable" for the whole
+server.
 Retry shows the pulsating Wing in the header while messages stay usable.
 Temporary connection failures and resume snapshots superseded by newer live
 updates recover automatically, retaining messages and drafts. Retries continue

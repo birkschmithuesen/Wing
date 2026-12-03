@@ -11,6 +11,25 @@ commit between that base and `origin/voice-offline` to date, newest first.
 See [AGENTS.md](AGENTS.md#fork-changelog) for the rule that keeps this file and
 the README feature list current for every future change.
 
+## 2026-12-03
+
+### One refused chat no longer turns the server into "Conversation unavailable"
+- **What:** on reconnect, a retained chat whose `session.resume` Hermes refuses as not owned (`4090`
+  `SESSION_NOT_OWNED`) or as needing ownership coordination (`runtime_coordination_required`) is kept readable and
+  offline with the "Sending is unavailable…" explanation; the profile recovery continues and the server header stays
+  Connected. The same holds for a chat restored from the pending journal (`_restorePendingForResource`): a refused
+  resume drops that key from the journal (only the other writer can lift the refusal; keeping it would retry on every
+  reconnect and fail the recovery as "superseded" forever) and the recovery continues. Core patch FCP-2
+  (`_resumeRetainedChat`, `_restorePendingForResource` in `profile_workspace_controller.dart`,
+  `isConversationAttachmentRefused`), see `FORK_CORE_PATCHES.md`.
+- **Why:** a desktop-held chat made the resume throw a non-temporary error that was rethrown into `failRecovery`, so
+  the whole server showed "Conversation unavailable" and was not retried. Only the exact wire code is unverified
+  (server log does not record resume errors). Not delivered and not proven: showing a foreign running turn as busy
+  rather than "Sending is unavailable"; stock Hermes reports `SESSION_OWNER_BUSY` from `prompt.submit`, and the
+  `session.resume` error for a foreign running turn is unconfirmed. Plain `openSession` (Health/Administration/Alerts
+  open, shared-draft target) still rethrows a refusal to its one-shot caller; it does not touch the workspace recovery.
+- **Merge commit:** pending (placeholder). **Cards:** t_bda7ddf0, t_c68f7d17 (pending-restore variant, test fixes), t_d5e5e717 (test for the already-open pending chat).
+
 ## 2026-12-02
 
 ### Empty heartbeat replies no longer push "Reply ready"
