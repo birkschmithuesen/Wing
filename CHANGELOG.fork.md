@@ -38,7 +38,7 @@ the README feature list current for every future change.
   a failure still reschedules the reconnect.
 - **Why:** a cold start with one running chat kept the LED orange for 21-31 s on device (Birk 2026-12-02).
 - **Fork edits of upstream files:** FCP-1 in [`FORK_CORE_PATCHES.md`](FORK_CORE_PATCHES.md)
-- **Merge commit:** the `--no-ff` merge of this entry into `voice-offline` (card t_91e841a1)
+- **Merge commit:** the `--no-ff` merge of this entry into `voice-offline` `b0dd5117` (card t_91e841a1)
 - **Card:** t_83c97b50
 
 ## 2026-12-01

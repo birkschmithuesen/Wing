@@ -13,9 +13,9 @@ Edits to upstream-owned files need Birk's go (see [AGENTS.md](AGENTS.md#fork-not
   profile has unrestored pending chats and the attempt is not a retry of a
   recovery that visibly failed (that retry keeps its progress shown to the end).
 - **Upstream issue:** https://github.com/tarkilhk/Wing/issues/120
-- **Upstream PR:** pending (opened by the merger after review; URL goes here)
-- **PR-candidate branch:** `upstream-fix/led-not-held-by-pending-restore`
-- **Fork merge commit:** pending - merger fills in
+- **Upstream PR:** https://github.com/tarkilhk/Wing/pull/121
+- **PR-candidate branch:** `upstream-fix/led-not-held-by-pending-restore-2`
+- **Fork merge commit:** `b0dd5117`
 - **Drop condition:** remove when upstream contains the behaviour that the
   connection indicator leaves Reconnecting once the socket and visible chat are
   live, without waiting for pending-chat restoration or the session refresh.
