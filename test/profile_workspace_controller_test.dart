@@ -4778,6 +4778,53 @@ void main() {
     expect(a.runtime.execution, ChatExecution.running);
   });
 
+  // t_bda7ddf0: a desktop-held session refuses the runtime attachment on
+  // reconnect. That is one chat's refusal, not a lost workspace connection.
+  for (final scenario in [
+    (
+      name: 'idle desktop chat whose runtime is gone',
+      error: JsonRpcError(
+        'session.resume',
+        'runtime_coordination_required',
+        code: 4001,
+        reason: 'runtime_coordination_required',
+      ),
+    ),
+    (
+      name: 'chat with a running desktop turn',
+      error: JsonRpcError(
+        'session.resume',
+        'session not owned',
+        code: 4090,
+        reason: 'SESSION_NOT_OWNED',
+      ),
+    ),
+  ]) {
+    test(
+      'reconnect keeps the server connected for a ${scenario.name}',
+      () async {
+        host.running = false;
+        final chat = (await controller.openSession(
+          ProfileSessionKey(controller.current!.scope, 'same'),
+        ))!;
+        expect(chat.reading.messages, isNotEmpty);
+        host.resumeError = scenario.error;
+        await controller.reconnect(chat.key.workspace);
+        expect(controller.connectionStatus.recoveryProblem, isNull);
+        expect(
+          controller.connectionStatus.description,
+          isNot('Conversation unavailable'),
+        );
+        expect(
+          controller.connectionStatus.phase,
+          ServerConnectionPhase.connected,
+        );
+        expect(chat.reading.messages, isNotEmpty);
+        expect(host.calls.where((c) => c.$2 == 'prompt.submit'), isEmpty);
+      },
+    );
+  }
+
   test(
     'reconnect restores stock inflight assistant text and failure',
     () async {
