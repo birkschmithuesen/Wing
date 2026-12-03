@@ -51,6 +51,9 @@ Feature ID: `chat-browser`.
 Choose Chats in the drawer. Search or filter by profile and project, tap a row to open it, use row actions to organize it, or long-press New chat to reveal New project.
 
 Choosing a folder in Edit project and saving makes it the project's only folder association.
+Chats in other folders leave that project's group, keeping their working folders
+and messages. Choose the current folder again and save to remove leftover associations from
+earlier edits. Name, color and icon edits leave the folder links unchanged. Failed cleanup keeps the editor open for retry.
 
 New chat in a project that fails because the connection dropped while the
 chat was being created says "Connection lost while creating the chat" (not a
@@ -58,9 +61,6 @@ project-change message). The server may already have made that chat; tapping
 New chat again opens it (same source, same folder, still empty, started
 shortly before) instead of creating a second one. Fork-owned:
 `lib/fork/lost_create.dart`, verified by `test/fork/lost_create_test.dart`.
-Chats in other folders leave that project's group, keeping their working folders
-and messages. Choose the current folder again and save to remove leftover associations from
-earlier edits. Name, color and icon edits leave the folder links unchanged. Failed cleanup keeps the editor open for retry.
 
 Only saved Hermes projects appear as projects in Wing. Automatic folder groups
 from Hermes, such as a group named `projects` for the profile's default folder,
