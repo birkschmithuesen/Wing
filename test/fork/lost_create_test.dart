@@ -12,7 +12,7 @@ import '../support/browser_mutations_fixture.dart';
 // Card t_9104e6af: `session.create` succeeds on the server but its reply is
 // lost (socket closed). Named mutants:
 //  - M1 "project wording": the New chat catch keeps mapping every failure to
-//    "The project change was not acknowledged" (drop LostCreate.describe).
+//    "The project change was not acknowledged" (drop LostCreate.newChatError).
 //  - M2 "no adoption": LostCreate.create never adopts the orphan and always
 //    creates again (drop the _adopt branch) -> second chat on retry.
 void main() {
