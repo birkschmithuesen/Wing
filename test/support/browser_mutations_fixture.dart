@@ -36,6 +36,14 @@ class BrowserMutationsFixture extends ProfileActionsFixture {
   int loseCreateReplies = 0;
   final serverCreated = <Map<String, dynamic>>[];
 
+  /// With [loseCreateReplies]: the lost create left NO chat on the server (the
+  /// request died before it was applied), so a retry has nothing to adopt.
+  bool loseCreateReplyKeepsNoRow = false;
+
+  /// Rows the server lists next to [serverCreated]. Give them a `last_active`
+  /// newer than the orphan so they come first in the recent-ordered list.
+  final serverDecoys = <Map<String, dynamic>>[];
+
   void event(
     ProfileGateway gateway,
     String runtime,
@@ -59,6 +67,7 @@ class BrowserMutationsFixture extends ProfileActionsFixture {
         'output_tokens': 500,
         ...?changes[profile]?['extra-$i'],
       },
+    for (final row in serverDecoys) {'profile': profile, ...row},
     for (final row in serverCreated)
       if (row['profile'] == profile) row,
   ];
@@ -184,16 +193,19 @@ class BrowserMutationsFixture extends ProfileActionsFixture {
         await rpcDelays[method]?.future;
         if (method == 'session.create' && loseCreateReplies > 0) {
           loseCreateReplies--;
-          serverCreated.add({
-            'id': 'lost-chat-${serverCreated.length}',
-            'title': 'New chat',
-            'profile': scope.profileName,
-            'source': 'gui',
-            'cwd': params['cwd'],
-            'started_at': DateTime.now().millisecondsSinceEpoch / 1000,
-            'last_active': DateTime.now().millisecondsSinceEpoch / 1000,
-            'message_count': 0,
-          });
+          if (!loseCreateReplyKeepsNoRow) {
+            final stamp = DateTime.now().millisecondsSinceEpoch / 1000;
+            serverCreated.add({
+              'id': 'lost-chat-${serverCreated.length}',
+              'title': 'New chat',
+              'profile': scope.profileName,
+              'source': 'gui',
+              'cwd': params['cwd'],
+              'started_at': stamp,
+              'last_active': stamp,
+              'message_count': 0,
+            });
+          }
           throw JsonRpcError(
             method,
             'Connection closed',

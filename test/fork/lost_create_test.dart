@@ -14,8 +14,12 @@ import '../support/browser_mutations_fixture.dart';
 // lost (socket closed). Named mutants:
 //  - M1 "project wording": the New chat catch keeps mapping every failure to
 //    "The project change was not acknowledged" (drop LostCreate.newChatError).
-//  - M2 "no adoption": LostCreate.create never adopts the orphan and always
+//  - M4 "no adoption": LostCreate.create never adopts the orphan and always
 //    creates again (drop the _adopt branch) -> second chat on retry.
+//  - M2 "any directory": LostCreate._sameDirectory ends with `return true;`
+//    instead of comparing the trimmed paths.
+//  - M5 "any age": `started >= since &&` replaced by `true &&` in _adopt.
+//  - M6 "any source": `row['source'] == source &&` replaced by `true &&`.
 void main() {
   late BrowserMutationsFixture host;
   late ProfileWorkspaceController controller;
@@ -84,11 +88,88 @@ void main() {
     expect(host.serverCreated, hasLength(1));
   });
 
-  test('a failed create that left no chat is created normally on retry', () async {
+  // A decoy is an empty chat the server lists BEFORE the real orphan
+  // (newer last_active), so only the adoption filters can reject it.
+  Map<String, dynamic> decoy({
+    String cwd = '/Mobile app',
+    String source = 'gui',
+    double startedAgo = 0,
+  }) {
+    final nowSeconds = DateTime.now().millisecondsSinceEpoch / 1000;
+    return {
+      'id': 'decoy',
+      'title': 'New chat',
+      'source': source,
+      'cwd': cwd,
+      'started_at': nowSeconds - startedAgo,
+      'last_active': nowSeconds + 600,
+      'message_count': 0,
+    };
+  }
+
+  Future<void> expectOrphanAdopted(BrowserActionSession session) async {
+    host.loseCreateReplies = 1;
+    expect(await session.perform(BrowserAction.newChat), isFalse);
+    expect(host.serverCreated, hasLength(1));
+    expect(await session.perform(BrowserAction.newChat), isTrue);
+    expect(controller.current!.chat!.key.sessionId, 'lost-chat-0');
+    expect(
+      host.wireCalls.where((method) => method == 'session.create'),
+      hasLength(1),
+      reason: 'the retry must adopt, not create again',
+    );
+  }
+
+  test('adoption skips an empty chat in a different directory', () async {
+    host.serverDecoys.add(decoy(cwd: '/elsewhere'));
     final session = await projectActions();
     addTearDown(session.dispose);
-    host.loseCreateReplies = 0;
+    await expectOrphanAdopted(session);
+  });
+
+  test('adoption skips an empty chat from another source', () async {
+    host.serverDecoys.add(decoy(source: 'cli'));
+    final session = await projectActions();
+    addTearDown(session.dispose);
+    await expectOrphanAdopted(session);
+  });
+
+  test('adoption skips an empty chat started long before the request', () async {
+    host.serverDecoys.add(decoy(startedAgo: 300));
+    final session = await projectActions();
+    addTearDown(session.dispose);
+    await expectOrphanAdopted(session);
+  });
+
+  test('adoption matches a directory that differs by a trailing slash', () async {
+    final session = await projectActions();
+    addTearDown(session.dispose);
+    host.loseCreateReplies = 1;
+    expect(await session.perform(BrowserAction.newChat), isFalse);
+    host.serverCreated.single['cwd'] = '/Mobile app/';
+    expect(await session.perform(BrowserAction.newChat), isTrue);
+    expect(controller.current!.chat!.key.sessionId, 'lost-chat-0');
+    expect(
+      host.wireCalls.where((method) => method == 'session.create'),
+      hasLength(1),
+    );
+  });
+
+  test('a failed create that left no chat is created normally on retry', () async {
+    host.loseCreateReplies = 1;
+    host.loseCreateReplyKeepsNoRow = true;
+    final session = await projectActions();
+    addTearDown(session.dispose);
+
+    expect(await session.perform(BrowserAction.newChat), isFalse);
+    expect(host.serverCreated, isEmpty, reason: 'server kept no chat');
+
     expect(await session.perform(BrowserAction.newChat), isTrue);
     expect(controller.current!.chat!.key.sessionId, 'new-chat');
+    expect(
+      host.wireCalls.where((method) => method == 'session.create'),
+      hasLength(2),
+      reason: 'the failed call plus exactly one normal create',
+    );
   });
 }
