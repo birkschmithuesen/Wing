@@ -5957,6 +5957,63 @@ void main() {
     },
   );
 
+  // t_c68f7d17: `_restorePendingForResource` resumes the journaled chat itself.
+  // A refusal there (another writer holds the chat) is that chat's refusal, not
+  // a lost workspace. The key is dropped from the journal: keeping it would make
+  // every reconnect retry a refusal that only the other writer can lift, and
+  // the "superseded" check after pending restoration would loop forever.
+  for (final refusal in [
+    JsonRpcError(
+      'session.resume',
+      'session not owned',
+      code: 4090,
+      reason: 'SESSION_NOT_OWNED',
+    ),
+    JsonRpcError(
+      'session.resume',
+      'runtime_coordination_required',
+      code: 4001,
+      reason: 'runtime_coordination_required',
+    ),
+  ]) {
+    testWidgets(
+      'pending restoration keeps the server connected when resume is refused '
+      '(${refusal.reason})',
+      (tester) async {
+        host
+          ..running = false
+          ..resumeError = refusal;
+        await restorePendingFixture();
+        expect(controller.connectionStatus.recoveryProblem, isNull);
+        expect(
+          controller.connectionStatus.description,
+          isNot('Conversation unavailable'),
+        );
+        expect(controller.error, isNull);
+        expect(
+          controller.connectionStatus.phase,
+          ServerConnectionPhase.connected,
+        );
+        expect(controller.current!.reconnectScheduled, isFalse);
+        expect(
+          preferences.getStringList('profile_pending_v2_original-settings'),
+          isEmpty,
+          reason: 'a refused chat is dropped from the pending journal',
+        );
+        expect(host.calls.where((call) => call.$2 == 'prompt.submit'), isEmpty);
+        final attempts = host.calls
+            .where((call) => call.$2 == 'session.resume')
+            .length;
+        await tester.pump(const Duration(seconds: 60));
+        expect(
+          host.calls.where((call) => call.$2 == 'session.resume'),
+          hasLength(attempts),
+          reason: 'no retry loop for a refusal only the other writer can lift',
+        );
+      },
+    );
+  }
+
   // t_83c97b50: a cold start with one running (pending) chat kept the
   // connection LED on "Reconnecting" until that chat's resume/history read and
   // the session-list refresh finished (21-31 s on device). The LED reports the
