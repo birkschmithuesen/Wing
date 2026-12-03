@@ -46,4 +46,4 @@ Edits to upstream-owned files need Birk's go (see [AGENTS.md](AGENTS.md#fork-not
 - **Drop condition:** remove when upstream's reconnect keeps the workspace
   connected and the chat readable when a retained chat's resume is refused as
   not owned.
-- **Cards:** t_bda7ddf0, t_c68f7d17
+- **Cards:** t_bda7ddf0, t_c68f7d17, t_d5e5e717

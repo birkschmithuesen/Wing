@@ -28,7 +28,7 @@ the README feature list current for every future change.
   rather than "Sending is unavailable"; stock Hermes reports `SESSION_OWNER_BUSY` from `prompt.submit`, and the
   `session.resume` error for a foreign running turn is unconfirmed. Plain `openSession` (Health/Administration/Alerts
   open, shared-draft target) still rethrows a refusal to its one-shot caller; it does not touch the workspace recovery.
-- **Merge commit:** pending (placeholder). **Cards:** t_bda7ddf0, t_c68f7d17 (pending-restore variant, test fixes).
+- **Merge commit:** pending (placeholder). **Cards:** t_bda7ddf0, t_c68f7d17 (pending-restore variant, test fixes), t_d5e5e717 (test for the already-open pending chat).
 
 ## 2026-12-02
 
