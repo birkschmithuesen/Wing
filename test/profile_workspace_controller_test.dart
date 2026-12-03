@@ -6040,6 +6040,75 @@ void main() {
     );
   }
 
+  // The refused pending chat is already live in memory: it was opened while its
+  // key was still journaled, so `_resumeRetainedChat`'s sweep skips it and only
+  // pending restoration resumes it. The refusal must put that very chat into
+  // offline reading, not just drop the journal key.
+  testWidgets(
+    'pending restoration puts an already open chat into offline reading '
+    'when its resume is refused as not owned',
+    (tester) async {
+      const journalKey = 'profile_pending_v2_original-settings';
+      final saved = [
+        jsonEncode(
+          ProfileSessionKey(controller.current!.scope, 'same').toJson(),
+        ),
+      ];
+      await preferences.setStringList(journalKey, saved);
+      final connection = controller.connection;
+      controller.dispose();
+      host
+        ..running = false
+        ..resumeFailures = 1;
+      controller = ProfileWorkspaceController(
+        connectionIdentity: 'original-settings',
+        access: ConnectionAccess(connection: connection, dashboardOAuth: null),
+        preferences: preferences,
+        appPreferences: appPreferences,
+        gatewayFactory: host.gateway,
+      );
+      host.calls.clear();
+      await controller.initialize();
+      // The first restore failed: the key is still journaled and no chat exists.
+      expect(preferences.getStringList(journalKey), saved);
+      expect(controller.current!.chats['same'], isNull);
+      final chat = (await controller.openSession(
+        ProfileSessionKey(controller.current!.scope, 'same'),
+      ))!;
+      expect(chat.reading.messages, isNotEmpty);
+      expect(controller.current!.chats['same'], same(chat));
+      expect(chat.runtime.offline, isFalse);
+      expect(preferences.getStringList(journalKey), saved);
+      host
+        ..resumeFailures = 0
+        ..resumeError = JsonRpcError(
+          'session.resume',
+          'session not owned',
+          code: 4090,
+          reason: 'SESSION_NOT_OWNED',
+        );
+      host.calls.clear();
+      await controller.reconnect(chat.key.workspace);
+      expect(
+        host.calls.where((call) => call.$2 == 'session.resume'),
+        hasLength(1),
+        reason: 'only pending restoration resumes this chat',
+      );
+      expect(chat.runtime.offline, isTrue);
+      expect(chat.attachmentBlocked, isTrue);
+      expect(chat.runtime.openingError, contains('Sending is unavailable'));
+      expect(controller.current!.chats['same'], same(chat));
+      expect(chat.reading.messages, isNotEmpty);
+      expect(controller.connectionStatus.recoveryProblem, isNull);
+      expect(
+        controller.connectionStatus.phase,
+        ServerConnectionPhase.connected,
+      );
+      expect(preferences.getStringList(journalKey), isEmpty);
+      expect(host.calls.where((call) => call.$2 == 'prompt.submit'), isEmpty);
+    },
+  );
+
   // t_83c97b50: a cold start with one running (pending) chat kept the
   // connection LED on "Reconnecting" until that chat's resume/history read and
   // the session-list refresh finished (21-31 s on device). The LED reports the
