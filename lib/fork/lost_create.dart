@@ -20,6 +20,13 @@ abstract final class LostCreate {
   /// Clock skew between phone and server that adoption tolerates.
   static const _skew = Duration(seconds: 120);
 
+  /// A lost request older than this is forgotten, not adopted: the empty chat
+  /// it may have left is then too likely to be one the user made on purpose.
+  static const maxPendingAge = Duration(minutes: 5);
+
+  /// Clock used for the pending bound; tests replace it.
+  static DateTime Function() now = DateTime.now;
+
   static final Expando<Map<String, DateTime>> _pending =
       Expando<Map<String, DateTime>>('lostCreate');
 
@@ -49,11 +56,12 @@ abstract final class LostCreate {
     final key = cwd ?? '';
     final lost = _pending[gateway]?[key];
     if (lost != null) {
-      final adopted = await _adopt(gateway, lost, cwd);
+      final fresh = now().difference(lost) <= maxPendingAge;
+      final adopted = fresh ? await _adopt(gateway, lost, cwd) : null;
       _pending[gateway]?.remove(key);
       if (adopted != null) return adopted;
     }
-    final requested = DateTime.now();
+    final requested = now();
     try {
       return await gateway.createSession(
         cwd: cwd,

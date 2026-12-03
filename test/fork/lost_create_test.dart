@@ -7,6 +7,7 @@ import 'package:wing/core/services/chat_browser_data.dart';
 import 'package:wing/core/services/connection_access.dart';
 import 'package:wing/core/services/connection_manager.dart';
 import 'package:wing/core/services/profile_workspace_controller.dart';
+import 'package:wing/fork/lost_create.dart';
 
 import '../support/browser_mutations_fixture.dart';
 
@@ -18,6 +19,8 @@ import '../support/browser_mutations_fixture.dart';
 //    creates again (drop the _adopt branch) -> second chat on retry.
 //  - M2 "any directory": LostCreate._sameDirectory ends with `return true;`
 //    instead of comparing the trimmed paths.
+//  - M7 "no age bound": drop the `fresh` check so a lost request is adopted
+//    however old it is.
 //  - M5 "any age": `started >= since &&` replaced by `true &&` in _adopt.
 //  - M6 "any source": `row['source'] == source &&` replaced by `true &&`.
 void main() {
@@ -51,6 +54,7 @@ void main() {
     browser = ChatBrowserData(controller);
   });
   tearDown(() {
+    LostCreate.now = DateTime.now;
     browser.dispose();
     controller.dispose();
     appPreferences.dispose();
@@ -171,5 +175,31 @@ void main() {
       hasLength(2),
       reason: 'the failed call plus exactly one normal create',
     );
+  });
+
+  Future<void> retryAfter(Duration wait, {required bool adopts}) async {
+    final session = await projectActions();
+    addTearDown(session.dispose);
+    host.loseCreateReplies = 1;
+    expect(await session.perform(BrowserAction.newChat), isFalse);
+    final later = DateTime.now().add(wait);
+    LostCreate.now = () => later;
+    expect(await session.perform(BrowserAction.newChat), isTrue);
+    expect(
+      controller.current!.chat!.key.sessionId,
+      adopts ? 'lost-chat-0' : 'new-chat',
+    );
+    expect(
+      host.wireCalls.where((method) => method == 'session.create'),
+      hasLength(adopts ? 1 : 2),
+    );
+  }
+
+  test('a retry within five minutes still adopts the orphan', () async {
+    await retryAfter(const Duration(minutes: 4), adopts: true);
+  });
+
+  test('a retry after more than five minutes creates a new chat', () async {
+    await retryAfter(const Duration(minutes: 6), adopts: false);
   });
 }
