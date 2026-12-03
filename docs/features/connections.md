@@ -168,7 +168,9 @@ the background and still complete before the overall reconnect settles
 (t_0f45a26f). A retained chat whose resume Hermes refuses as not owned or
 needing ownership coordination (for example a desktop session) is kept
 readable and marked offline; it never fails the profile's recovery or turns the
-header into "Conversation unavailable" (t_bda7ddf0). Phone logcat (`WingConnection`) also carries a
+header into "Conversation unavailable" (t_bda7ddf0). The same refusal while
+restoring a journaled pending chat is also that chat's alone: its journal key is
+dropped and the recovery continues (t_c68f7d17). Phone logcat (`WingConnection`) also carries a
 `workspace.recovery_step` line for each awaited step of a profile's resume
 (socket connect, visible chat resumed, chat resume, pending restore, journal,
 session refresh) with its cumulative `elapsed_ms`, so a slow resume can be

@@ -33,9 +33,17 @@ Edits to upstream-owned files need Birk's go (see [AGENTS.md](AGENTS.md#fork-not
   explanation, and the profile recovery continues instead of rethrowing into
   `failRecovery` (which made the server header read "Conversation unavailable").
   `isConversationAttachmentRefused` now also recognises `SESSION_NOT_OWNED`.
+  `_restorePendingForResource` (pending-journal restore) handles the same
+  refusal: the key is dropped from `_unrestoredPending` (the journal), because
+  keeping it would retry on every reconnect and the post-restore "superseded"
+  check would fail the recovery forever; an in-memory chat is marked
+  attachment-refused. Plain `openSession` still rethrows a refusal to its
+  one-shot callers (Health/Administration open, Alerts, shared-draft target);
+  those never reach `failRecovery`, so they are not part of this patch.
+  Not claimed: a busy display for a foreign running turn.
 - **Upstream issue:** pending
 - **PR-candidate branch:** `upstream-fix/reconnect-tolerates-refused-chat`
 - **Drop condition:** remove when upstream's reconnect keeps the workspace
   connected and the chat readable when a retained chat's resume is refused as
   not owned.
-- **Card:** t_bda7ddf0
+- **Cards:** t_bda7ddf0, t_c68f7d17

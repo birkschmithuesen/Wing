@@ -4791,7 +4791,10 @@ void main() {
       ),
     ),
     (
-      name: 'chat with a running desktop turn',
+      // Only the refusal is modelled. Whether Hermes reports a busy foreign
+      // turn through session.resume is not proven, so no busy display is
+      // asserted here.
+      name: 'chat whose resume is refused as not owned',
       error: JsonRpcError(
         'session.resume',
         'session not owned',
@@ -4803,13 +4806,27 @@ void main() {
     test(
       'reconnect keeps the server connected for a ${scenario.name}',
       () async {
-        host.running = false;
+        host.running = true;
         final chat = (await controller.openSession(
           ProfileSessionKey(controller.current!.scope, 'same'),
         ))!;
         expect(chat.reading.messages, isNotEmpty);
-        host.resumeError = scenario.error;
+        // A queued prompt must stay queued: a refused chat is not resumed, so
+        // the recovery must not drain its queue into prompt.submit.
+        await controller.queuePrompt(chat, 'queued behind the refusal');
+        expect(chat.composer.observation.queue, isNotEmpty);
+        host
+          ..running = false
+          ..resumeError = scenario.error;
+        host.calls.clear();
         await controller.reconnect(chat.key.workspace);
+        expect(chat.runtime.offline, isTrue);
+        expect(chat.attachmentBlocked, isTrue);
+        expect(
+          chat.runtime.openingError,
+          contains('Sending is unavailable'),
+        );
+        expect(chat.composer.observation.queue, isNotEmpty);
         expect(controller.connectionStatus.recoveryProblem, isNull);
         expect(
           controller.connectionStatus.description,

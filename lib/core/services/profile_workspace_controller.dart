@@ -11857,7 +11857,33 @@ class ProfileWorkspaceController extends ChangeNotifier {
       final title = await _pendingChatTitle(resource, key.sessionId);
       if (_closed || resource._restartReconnect) return restored;
       if (resource.blocksSession(key.sessionId)) continue;
-      final result = await resource.gateway.resume(key.sessionId);
+      final Map<String, dynamic> result;
+      try {
+        result = await resource.gateway.resume(key.sessionId);
+      } on JsonRpcError catch (error) {
+        if (!isConversationAttachmentRefused(error)) rethrow;
+        if (_closed || resource._restartReconnect) return restored;
+        if (!identical(_resources[key.workspace], resource) ||
+            resource.blocksSession(key.sessionId)) {
+          continue;
+        }
+        // Another writer holds this chat. That refuses this one chat's
+        // attachment; the workspace connection is healthy. Drop the key from
+        // the pending journal: only the other writer can lift the refusal, so
+        // keeping it would retry on every reconnect and the "superseded" check
+        // after this loop would fail the recovery forever. The chat stays
+        // reachable from the session list, where opening it reads it offline.
+        final held = resource._chats[key.sessionId];
+        if (held != null && identical(held, existing) && read!.current()) {
+          held._attachmentRefused = true;
+          held._runtime.installOfflineReading();
+          held._runtime.finishOpening(
+            error: conversationOpeningFailureMessage(error),
+          );
+        }
+        _unrestoredPending.remove(key);
+        continue;
+      }
       if (_closed || resource._restartReconnect) return restored;
       if (!identical(_resources[key.workspace], resource) ||
           resource.blocksSession(key.sessionId)) {
