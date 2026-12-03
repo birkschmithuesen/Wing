@@ -89,7 +89,8 @@ String workspaceFailureMessage(Object error) {
 bool isConversationAttachmentRefused(Object error) =>
     error is JsonRpcError &&
     error.method == 'session.resume' &&
-    error.reason == 'runtime_coordination_required';
+    (error.reason == 'runtime_coordination_required' ||
+        error.code == 4090 && error.reason == 'SESSION_NOT_OWNED');
 
 String conversationOpeningFailureMessage(Object error) {
   if (isUnsupportedChatEndpoint(error)) return chatEndpointFailureMessage;

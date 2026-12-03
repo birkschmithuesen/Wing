@@ -11093,6 +11093,16 @@ class ProfileWorkspaceController extends ChangeNotifier {
         );
         await chat.composer.saveWork();
         return _ChatResumeOutcome.skipped;
+      } else if (isConversationAttachmentRefused(error)) {
+        // Another writer holds this chat. That refuses this one chat's runtime
+        // attachment; the workspace connection itself is healthy, so keep the
+        // chat readable and let the rest of the recovery finish.
+        chat._attachmentRefused = true;
+        chat._runtime.installOfflineReading();
+        chat._runtime.finishOpening(
+          error: conversationOpeningFailureMessage(error),
+        );
+        return _ChatResumeOutcome.skipped;
       } else {
         rethrow;
       }
