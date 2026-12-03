@@ -29,3 +29,4 @@ Logic in `lib/fork/lost_create.dart`; marked hooks:
 | --- | --- | --- | --- |
 | `lib/core/services/chat_browser_data.dart` | New chat error text in `BrowserActionSession.perform` catch | `lib/fork/lost_create.dart` | t_9104e6af |
 | `lib/core/services/profile_workspace_controller.dart` | `_createOwnedChat` calls `LostCreate.create` instead of `gateway.createSession` | `lib/fork/lost_create.dart` | t_9104e6af |
+| `lib/core/services/profile_workspace_controller.dart` | `_replaceExpiredDraftRuntime` calls `LostCreate.create` instead of `gateway.createSession` | `lib/fork/lost_create.dart` | t_2ec64718 |

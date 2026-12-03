@@ -27,6 +27,15 @@ the README feature list current for every future change.
   `profile_workspace_controller.dart` create call), listed in
   `FORK_CORE_PATCHES.md`. Limit: if the server is still busy and the orphan is
   not listed yet at retry time, a second chat is created.
+  Follow-up (card t_2ec64718): the sibling create in
+  `ProfileWorkspaceController._replaceExpiredDraftRuntime` (expired draft on
+  reconnect) now also goes through `LostCreate.create` (second core hook, FCP-2).
+  The remembered lost request is bounded: older than 5 minutes
+  (`LostCreate.maxPendingAge`, injectable `LostCreate.now`) it is dropped and a
+  new chat is created. Tests now pin the three adoption filters (directory,
+  source, start time) with decoy rows listed before the orphan, the trailing-slash
+  case, a real no-row retry, and the age bound; the sibling path has a test with
+  a lost replacement-create reply.
 - **Why:** gateway busy for 20–40 s, socket closed with `send_failed_after_response`:
   misleading error, orphaned empty chat, no chat opened.
 - **Upstream:** no network access in this run, so `tarkilhk/Wing` was not checked;
