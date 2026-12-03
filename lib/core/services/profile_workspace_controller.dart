@@ -5575,7 +5575,8 @@ class ProfileWorkspaceController extends ChangeNotifier {
         }
         cwd = projectPath;
       }
-      final created = await resource.gateway.createSession(
+      final created = await LostCreate.create(
+        resource.gateway, // Fork (card t_2ec64718): adopt a create whose reply was lost
         cwd: cwd,
         cwdExplicit: chat._projectId != null,
         canDispatch: unchanged,
