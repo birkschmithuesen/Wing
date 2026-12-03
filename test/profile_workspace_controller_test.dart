@@ -1,3 +1,4 @@
+import 'package:wing/fork/transient_send.dart';
 import 'support/wing_client_identity_fixture.dart';
 import 'package:wing/core/models/app_preferences.dart';
 import 'package:wing/core/services/live_voice_session.dart';
@@ -4818,8 +4819,16 @@ void main() {
         host
           ..running = false
           ..resumeError = scenario.error;
+        // A chat wrongly counted as resumed would take the automatic queue
+        // resume, which resumes again (one more session.resume) and drains.
+        TransientSend.mark(chat);
         host.calls.clear();
         await controller.reconnect(chat.key.workspace);
+        expect(
+          host.calls.where((call) => call.$2 == 'session.resume'),
+          hasLength(1),
+          reason: 'a refused chat takes no automatic queue resume',
+        );
         expect(chat.runtime.offline, isTrue);
         expect(chat.attachmentBlocked, isTrue);
         expect(
