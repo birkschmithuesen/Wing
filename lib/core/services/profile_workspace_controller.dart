@@ -97,6 +97,7 @@ import 'server_connection_status.dart';
 import 'workspace_snapshot_store.dart';
 import '../models/gateway_sensitive_prompt.dart';
 import 'android_share_intent_service.dart';
+import '../../fork/lost_create.dart';
 import '../../fork/transient_send.dart';
 import '../../voice_offline/completed_replies.dart';
 import '../models/notification_focus.dart';
@@ -4876,7 +4877,8 @@ class ProfileWorkspaceController extends ChangeNotifier {
         (projectPath is! String || projectPath.trim().isEmpty)) {
       throw StateError('The selected project directory is unavailable.');
     }
-    final response = await resource.gateway.createSession(
+    final response = await LostCreate.create(
+      resource.gateway, // Fork (card t_9104e6af): adopt a create whose reply was lost
       cwd: projectPath as String?,
       cwdExplicit: project != null,
       canDispatch: () =>

@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 # Fork core patches
 
 Index of every fork change to upstream-owned files that is meant to go upstream.
@@ -20,3 +21,13 @@ Edits to upstream-owned files need Birk's go (see [AGENTS.md](AGENTS.md#fork-not
   connection indicator leaves Reconnecting once the socket and visible chat are
   live, without waiting for pending-chat restoration or the session refresh.
 - **Card:** t_83c97b50
+=======
+# Fork edits inside upstream core files
+
+Minimal, `// Fork`-marked hooks into upstream-owned files. Logic lives in `lib/fork/`.
+
+| File | Hook | Fork module | Card |
+| --- | --- | --- | --- |
+| `lib/core/services/chat_browser_data.dart` | New chat error text in `BrowserActionSession.perform` catch | `lib/fork/lost_create.dart` | t_9104e6af |
+| `lib/core/services/profile_workspace_controller.dart` | `_createOwnedChat` calls `LostCreate.create` instead of `gateway.createSession` | `lib/fork/lost_create.dart` | t_9104e6af |
+>>>>>>> 0bd4e310 (fix: lost session.create reply no longer reads as a project change and the retry adopts the orphan chat (t_9104e6af))

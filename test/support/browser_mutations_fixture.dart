@@ -30,6 +30,12 @@ class BrowserMutationsFixture extends ProfileActionsFixture {
   bool failPrimaryFolder = false;
   final resumeRuntimeIds = <String, String>{};
 
+  /// Next N `session.create` calls succeed on the "server" (the row exists and
+  /// the stock gui source and cwd are recorded) but the reply is lost: the
+  /// socket closes and the client sees `connection_closed`.
+  int loseCreateReplies = 0;
+  final serverCreated = <Map<String, dynamic>>[];
+
   void event(
     ProfileGateway gateway,
     String runtime,
@@ -53,6 +59,8 @@ class BrowserMutationsFixture extends ProfileActionsFixture {
         'output_tokens': 500,
         ...?changes[profile]?['extra-$i'],
       },
+    for (final row in serverCreated)
+      if (row['profile'] == profile) row,
   ];
 
   @override
@@ -174,6 +182,24 @@ class BrowserMutationsFixture extends ProfileActionsFixture {
         final started = rpcStarted[method];
         if (started != null && !started.isCompleted) started.complete();
         await rpcDelays[method]?.future;
+        if (method == 'session.create' && loseCreateReplies > 0) {
+          loseCreateReplies--;
+          serverCreated.add({
+            'id': 'lost-chat-${serverCreated.length}',
+            'title': 'New chat',
+            'profile': scope.profileName,
+            'source': 'gui',
+            'cwd': params['cwd'],
+            'started_at': DateTime.now().millisecondsSinceEpoch / 1000,
+            'last_active': DateTime.now().millisecondsSinceEpoch / 1000,
+            'message_count': 0,
+          });
+          throw JsonRpcError(
+            method,
+            'Connection closed',
+            reason: 'connection_closed',
+          );
+        }
         if (method == 'session.resume' &&
             resumeRuntimeIds.containsKey(params['session_id'])) {
           final result = await base.call(method, params);
