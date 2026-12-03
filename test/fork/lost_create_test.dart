@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:wing/core/models/browser_actions.dart';
 import 'package:wing/core/models/chat_list_view.dart';
 import 'package:wing/core/services/app_preferences.dart';
 import 'package:wing/core/services/chat_browser_data.dart';
