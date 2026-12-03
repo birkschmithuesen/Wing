@@ -20,3 +20,13 @@ Edits to upstream-owned files need Birk's go (see [AGENTS.md](AGENTS.md#fork-not
   connection indicator leaves Reconnecting once the socket and visible chat are
   live, without waiting for pending-chat restoration or the session refresh.
 - **Card:** t_83c97b50
+
+## FCP-2: lost `session.create` reply (t_9104e6af)
+
+Logic in `lib/fork/lost_create.dart`; marked hooks:
+
+| File | Hook | Fork module | Card |
+| --- | --- | --- | --- |
+| `lib/core/services/chat_browser_data.dart` | New chat error text in `BrowserActionSession.perform` catch | `lib/fork/lost_create.dart` | t_9104e6af |
+| `lib/core/services/profile_workspace_controller.dart` | `_createOwnedChat` calls `LostCreate.create` instead of `gateway.createSession` | `lib/fork/lost_create.dart` | t_9104e6af |
+| `lib/core/services/profile_workspace_controller.dart` | `_replaceExpiredDraftRuntime` calls `LostCreate.create` instead of `gateway.createSession` | `lib/fork/lost_create.dart` | t_2ec64718 |

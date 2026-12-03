@@ -2816,6 +2816,11 @@
       "feature": "app-shell",
       "library": "lib/core/widgets/workspace_profile_navigation.dart"
     },
+    "lib/fork/lost_create.dart": {
+      "role": "application",
+      "feature": "chat-browser",
+      "library": "lib/fork/lost_create.dart"
+    },
     "lib/fork/network_gate.dart": {
       "role": "domain",
       "feature": "connections",

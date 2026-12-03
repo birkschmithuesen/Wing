@@ -1,3 +1,4 @@
+import '../../fork/lost_create.dart';
 import 'server_files_browser.dart';
 import '../models/transcript_message.dart';
 import 'package:wing/core/models/chat_runtime.dart';
@@ -2092,7 +2093,9 @@ final class BrowserActionSession extends ChangeNotifier {
           : '';
       _publish(
         BrowserActionState(
-          error: project != null
+          error: project != null && action == BrowserAction.newChat
+              ? LostCreate.newChatError(error, message) // Fork (t_9104e6af)
+              : project != null
               ? message.startsWith('Profile changed.') ||
                         message.startsWith('Folder saved.') ||
                         message.startsWith(

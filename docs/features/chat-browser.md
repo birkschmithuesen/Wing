@@ -55,6 +55,18 @@ Chats in other folders leave that project's group, keeping their working folders
 and messages. Choose the current folder again and save to remove leftover associations from
 earlier edits. Name, color and icon edits leave the folder links unchanged. Failed cleanup keeps the editor open for retry.
 
+New chat in a project that fails because the connection dropped while the
+chat was being created says "Connection lost while creating the chat" (not a
+project-change message). The server may already have made that chat; tapping
+New chat again opens it (same source, same folder, still empty, started
+shortly before) instead of creating a second one. Adoption is bounded: a lost
+request is remembered for at most 5 minutes; a retry later creates a new chat.
+Only an empty gui chat in the same folder is adopted (folder compared without a
+trailing slash; without a folder, any empty gui chat) and one that started
+within 120 s before the request. The expired-draft replacement on reconnect
+uses the same path. Fork-owned:
+`lib/fork/lost_create.dart`, verified by `test/fork/lost_create_test.dart`.
+
 Only saved Hermes projects appear as projects in Wing. Automatic folder groups
 from Hermes, such as a group named `projects` for the profile's default folder,
 are unassigned chats in Wing. Their chats remain visible; those generated groups

@@ -249,6 +249,10 @@ class Host {
   // resuming forever does not block the selected profile's visible chat.
   Future<void> Function(String profile, String sessionId)? resumeHold;
   bool expireUnsubmittedResume = false;
+
+  /// The next session.create after the first one reaches the server, leaves an
+  /// empty gui chat behind and loses its reply (socket closed).
+  bool loseReplacementCreateReply = false;
   int sessionCreates = 0;
   String? createdCwdOverride;
   bool omitCreatedCwd = false;
@@ -796,6 +800,29 @@ class Host {
             'system_prompt': voiceCachedPrompt,
             'cwd': '/$name/workspace',
           };
+        }
+        if (method == 'session.create' &&
+            loseReplacementCreateReply &&
+            sessionCreates >= 1) {
+          loseReplacementCreateReply = false;
+          sessionCreates++;
+          indexedSessions = [
+            {
+              'id': 'orphan',
+              'title': 'New chat',
+              'profile': name,
+              'source': 'gui',
+              'cwd': null,
+              'started_at': DateTime.now().millisecondsSinceEpoch / 1000,
+              'last_active': DateTime.now().millisecondsSinceEpoch / 1000,
+              'message_count': 0,
+            },
+          ];
+          throw JsonRpcError(
+            'session.create',
+            'Connection closed',
+            reason: 'connection_closed',
+          );
         }
         if (method == 'session.create' || method == 'session.resume') {
           if (method == 'session.resume') {
@@ -2516,6 +2543,28 @@ void main() {
     expect(chat.key, oldKey);
     expect(chat.composer.observation.text, 'keep this draft');
     expect(host.sessionCreates, 1);
+  });
+
+  // Card t_2ec64718: the expired-draft replacement shares LostCreate with
+  // New chat. Mutant: _replaceExpiredDraftRuntime calls gateway.createSession
+  // directly -> the retry creates a third chat instead of adopting the orphan.
+  test('lost replacement create reply: retry adopts the orphan', () async {
+    final chat = await controller.createChat(canDispatch: () => true);
+    await controller.updateDraft(chat, 'keep this draft');
+    host.expireUnsubmittedResume = true;
+    host.loseReplacementCreateReply = true;
+
+    try {
+      await controller.reconnect(chat.key.workspace);
+    } catch (_) {}
+    expect(chat.key.sessionId, 'same', reason: 'the lost create moved nothing');
+    expect(host.sessionCreates, 2);
+
+    await controller.reconnect(chat.key.workspace);
+
+    expect(host.sessionCreates, 2, reason: 'the retry must not create again');
+    expect(chat.key.sessionId, 'replacement');
+    expect(chat.composer.observation.text, 'keep this draft');
   });
 
   test('reconnect replaces the selected definitively expired draft', () async {

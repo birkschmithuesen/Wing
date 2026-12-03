@@ -11,6 +11,38 @@ commit between that base and `origin/voice-offline` to date, newest first.
 See [AGENTS.md](AGENTS.md#fork-changelog) for the rule that keeps this file and
 the README feature list current for every future change.
 
+## 2026-12-03
+
+### New chat in a project no longer says "project change was not acknowledged" when the create reply is lost, and the retry adopts the orphan
+- **What:** `BrowserActionSession.perform` mapped every non-whitelisted failure of
+  a project action to "The project change was not acknowledged…", also for New
+  chat. When `session.create` succeeded on the server but the socket closed
+  before the reply, the phone showed that text and the server kept an empty
+  orphan chat. New chat now reports "Connection lost while creating the chat…"
+  (neutral "Could not create the chat…" for other failures) and the next New chat
+  for the same folder first looks for the orphan (same source, same cwd, started
+  within the request window, `message_count` 0) and resumes it instead of
+  creating a second chat. New fork module `lib/fork/lost_create.dart`; two marked
+  one-line hooks in core (`chat_browser_data.dart` catch,
+  `profile_workspace_controller.dart` create call), listed in
+  `FORK_CORE_PATCHES.md`. Limit: if the server is still busy and the orphan is
+  not listed yet at retry time, a second chat is created.
+  Follow-up (card t_2ec64718): the sibling create in
+  `ProfileWorkspaceController._replaceExpiredDraftRuntime` (expired draft on
+  reconnect) now also goes through `LostCreate.create` (second core hook, FCP-2).
+  The remembered lost request is bounded: older than 5 minutes
+  (`LostCreate.maxPendingAge`, injectable `LostCreate.now`) it is dropped and a
+  new chat is created. Tests now pin the three adoption filters (directory,
+  source, start time) with decoy rows listed before the orphan, the trailing-slash
+  case, a real no-row retry, and the age bound; the sibling path has a test with
+  a lost replacement-create reply.
+- **Why:** gateway busy for 20–40 s, socket closed with `send_failed_after_response`:
+  misleading error, orphaned empty chat, no chat opened.
+- **Upstream:** no network access in this run, so `tarkilhk/Wing` was not checked;
+  the same catch mapping exists in this tree's upstream-derived code and is likely
+  identical upstream, worth an upstream issue.
+- **Merge:** pending (branch `wing/t_9104e6af-wing-new-chat-in-project-fails-with-not`) · **Card:** t_9104e6af
+
 ## 2026-12-02
 
 ### Empty heartbeat replies no longer push "Reply ready"

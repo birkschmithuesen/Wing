@@ -11983,6 +11983,11 @@
       "provenance": "tracked"
     },
     {
+      "path": "lib/fork/lost_create.dart",
+      "area": "lib",
+      "provenance": "tracked"
+    },
+    {
       "path": "lib/fork/network_gate.dart",
       "area": "lib",
       "provenance": "tracked"
@@ -13404,6 +13409,11 @@
     },
     {
       "path": "test/flutter_launcher_test.ps1",
+      "area": "test",
+      "provenance": "tracked"
+    },
+    {
+      "path": "test/fork/lost_create_test.dart",
       "area": "test",
       "provenance": "tracked"
     },
