@@ -36,6 +36,8 @@ the README feature list current for every future change.
   source, start time) with decoy rows listed before the orphan, the trailing-slash
   case, a real no-row retry, and the age bound; the sibling path has a test with
   a lost replacement-create reply.
+  Follow-up (card t_067d3357): a test pins that a New chat after an adopted
+  retry creates a new chat (mutant M8, pending entry kept after adopt).
 - **Why:** gateway busy for 20–40 s, socket closed with `send_failed_after_response`:
   misleading error, orphaned empty chat, no chat opened.
 - **Upstream:** no network access in this run, so `tarkilhk/Wing` was not checked;

@@ -23,6 +23,8 @@ import '../support/browser_mutations_fixture.dart';
 //    however old it is.
 //  - M5 "any age": `started >= since &&` replaced by `true &&` in _adopt.
 //  - M6 "any source": `row['source'] == source &&` replaced by `true &&`.
+//  - M8 "pending kept after adopt": `_pending[gateway]?.remove(key);` deleted
+//    from LostCreate.create -> the next New chat adopts the same chat again.
 void main() {
   late BrowserMutationsFixture host;
   late ProfileWorkspaceController controller;
@@ -201,5 +203,13 @@ void main() {
 
   test('a retry after more than five minutes creates a new chat', () async {
     await retryAfter(const Duration(minutes: 6), adopts: false);
+  });
+
+  test('a new chat after an adopted retry is a new chat', () async {
+    final session = await projectActions();
+    addTearDown(session.dispose);
+    await expectOrphanAdopted(session);
+    expect(await session.perform(BrowserAction.newChat), isTrue);
+    expect(controller.current!.chat!.key.sessionId, 'new-chat');
   });
 }
