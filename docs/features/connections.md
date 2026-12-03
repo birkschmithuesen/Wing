@@ -156,7 +156,10 @@ the journal write or the session-list refresh. Those keep running afterward
 as a bounded-concurrency background sweep (batches of 3, the same pacing as
 the background-profile batches above), so the selected profile's own
 recovery time no longer grows with how many other chats it is retaining
-(t_edbdd961). The visible chat's own resume is also independent of that one
+(t_edbdd961). This holds for the pending-restoration sweep even when there is
+no other retained chat: a saved running chat whose resume or history read is
+slow no longer holds the header on Reconnecting; a failure there still
+reschedules the reconnect (t_83c97b50). The visible chat's own resume is also independent of that one
 chat's saved content: Hermes resumes it tip-only (no stored messages over the
 socket), and the chat is live and admits a new turn before its REST
 transcript page - which can carry embedded image bytes - finishes

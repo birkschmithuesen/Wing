@@ -32,6 +32,15 @@ the README feature list current for every future change.
 - **Merge commit:** the `--no-ff` merge of this entry into `voice-offline` (hash pending)
 - **Card:** t_9b8a39ab, rework t_30b4d148
 
+### Connection LED no longer waits for pending-chat restoration
+- **What:** the reconnect now ends the "Reconnecting" state once the socket and the visible chat are live, before
+  restoring pending (running) chats, writing the journal and refreshing the session list. Those still run afterwards;
+  a failure still reschedules the reconnect.
+- **Why:** a cold start with one running chat kept the LED orange for 21-31 s on device (Birk 2026-12-02).
+- **Fork edits of upstream files:** FCP-1 in [`FORK_CORE_PATCHES.md`](FORK_CORE_PATCHES.md)
+- **Merge commit:** the `--no-ff` merge of this entry into `voice-offline` (card t_91e841a1)
+- **Card:** t_83c97b50
+
 ## 2026-12-01
 
 ### Root-cause report: ~10 s to green, voice re-arm failures, state feedback

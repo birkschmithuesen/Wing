@@ -60,4 +60,6 @@ without both is not done.
   not depend on or extend it.
 - `docs/DESIGN_SYSTEM.md` and the administration handoff were removed upstream (moved to a private
   workspace). Public UI references: `docs/features/ui-foundations.md`, `docs/FEATURE_MAP.md`.
+- Edits to upstream-owned files are an exception: they need Birk's go and must get an entry in
+  [`FORK_CORE_PATCHES.md`](FORK_CORE_PATCHES.md).
 - Upstream's `scripts/wing_save.py` and private `internal/` workflow do not apply to the fork factory.
