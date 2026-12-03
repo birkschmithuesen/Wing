@@ -11,6 +11,19 @@ commit between that base and `origin/voice-offline` to date, newest first.
 See [AGENTS.md](AGENTS.md#fork-changelog) for the rule that keeps this file and
 the README feature list current for every future change.
 
+## 2026-12-03
+
+### One refused chat no longer turns the server into "Conversation unavailable"
+- **What:** on reconnect, a retained chat whose `session.resume` Hermes refuses as not owned (`4090`
+  `SESSION_NOT_OWNED`) or as needing ownership coordination (`runtime_coordination_required`) is kept readable and
+  offline with the "Sending is unavailable…" explanation; the profile recovery continues and the server header stays
+  Connected. Core patch FCP-2 (`_resumeRetainedChat` in `profile_workspace_controller.dart`,
+  `isConversationAttachmentRefused`), see `FORK_CORE_PATCHES.md`.
+- **Why:** a desktop-held chat (idle with a detached runtime, or with a running desktop turn) made the resume throw a
+  non-temporary error that was rethrown into `failRecovery`, so the whole server showed "Conversation unavailable" and
+  was not retried. Only the exact wire code is unverified (server log does not record resume errors).
+- **Merge commit:** pending (placeholder). **Card:** t_bda7ddf0.
+
 ## 2026-12-02
 
 ### Empty heartbeat replies no longer push "Reply ready"

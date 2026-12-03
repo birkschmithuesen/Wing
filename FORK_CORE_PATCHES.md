@@ -20,3 +20,22 @@ Edits to upstream-owned files need Birk's go (see [AGENTS.md](AGENTS.md#fork-not
   connection indicator leaves Reconnecting once the socket and visible chat are
   live, without waiting for pending-chat restoration or the session refresh.
 - **Card:** t_83c97b50
+
+## FCP-2: one refused chat resume no longer fails the whole reconnect
+
+- **Files:** `lib/core/services/profile_workspace_controller.dart`,
+  `lib/core/services/workspace_connection_failure.dart`,
+  `test/profile_workspace_controller_test.dart`
+- **Change:** `_resumeRetainedChat` (reconnect) treats a `session.resume`
+  refused as not owned (`4090` `SESSION_NOT_OWNED`) or as needing ownership
+  coordination (`runtime_coordination_required`) as that one chat's refusal:
+  the chat is marked attachment-refused and offline with the opening
+  explanation, and the profile recovery continues instead of rethrowing into
+  `failRecovery` (which made the server header read "Conversation unavailable").
+  `isConversationAttachmentRefused` now also recognises `SESSION_NOT_OWNED`.
+- **Upstream issue:** pending
+- **PR-candidate branch:** `upstream-fix/reconnect-tolerates-refused-chat`
+- **Drop condition:** remove when upstream's reconnect keeps the workspace
+  connected and the chat readable when a retained chat's resume is refused as
+  not owned.
+- **Card:** t_bda7ddf0
