@@ -1,3 +1,4 @@
+import 'package:wing/fork/transient_send.dart';
 import 'support/wing_client_identity_fixture.dart';
 import 'package:wing/core/models/app_preferences.dart';
 import 'package:wing/core/services/live_voice_session.dart';
@@ -4827,6 +4828,78 @@ void main() {
     expect(a.runtime.execution, ChatExecution.running);
   });
 
+  // t_bda7ddf0: a desktop-held session refuses the runtime attachment on
+  // reconnect. That is one chat's refusal, not a lost workspace connection.
+  for (final scenario in [
+    (
+      name: 'idle desktop chat whose runtime is gone',
+      error: JsonRpcError(
+        'session.resume',
+        'runtime_coordination_required',
+        code: 4001,
+        reason: 'runtime_coordination_required',
+      ),
+    ),
+    (
+      // Only the refusal is modelled. Whether Hermes reports a busy foreign
+      // turn through session.resume is not proven, so no busy display is
+      // asserted here.
+      name: 'chat whose resume is refused as not owned',
+      error: JsonRpcError(
+        'session.resume',
+        'session not owned',
+        code: 4090,
+        reason: 'SESSION_NOT_OWNED',
+      ),
+    ),
+  ]) {
+    test(
+      'reconnect keeps the server connected for a ${scenario.name}',
+      () async {
+        host.running = true;
+        final chat = (await controller.openSession(
+          ProfileSessionKey(controller.current!.scope, 'same'),
+        ))!;
+        expect(chat.reading.messages, isNotEmpty);
+        // A queued prompt must stay queued: a refused chat is not resumed, so
+        // the recovery must not drain its queue into prompt.submit.
+        await controller.queuePrompt(chat, 'queued behind the refusal');
+        expect(chat.composer.observation.queue, isNotEmpty);
+        host
+          ..running = false
+          ..resumeError = scenario.error;
+        // A chat wrongly counted as resumed would take the automatic queue
+        // resume, which resumes again (one more session.resume) and drains.
+        TransientSend.mark(chat);
+        host.calls.clear();
+        await controller.reconnect(chat.key.workspace);
+        expect(
+          host.calls.where((call) => call.$2 == 'session.resume'),
+          hasLength(1),
+          reason: 'a refused chat takes no automatic queue resume',
+        );
+        expect(chat.runtime.offline, isTrue);
+        expect(chat.attachmentBlocked, isTrue);
+        expect(
+          chat.runtime.openingError,
+          contains('Sending is unavailable'),
+        );
+        expect(chat.composer.observation.queue, isNotEmpty);
+        expect(controller.connectionStatus.recoveryProblem, isNull);
+        expect(
+          controller.connectionStatus.description,
+          isNot('Conversation unavailable'),
+        );
+        expect(
+          controller.connectionStatus.phase,
+          ServerConnectionPhase.connected,
+        );
+        expect(chat.reading.messages, isNotEmpty);
+        expect(host.calls.where((c) => c.$2 == 'prompt.submit'), isEmpty);
+      },
+    );
+  }
+
   test(
     'reconnect restores stock inflight assistant text and failure',
     () async {
@@ -5955,6 +6028,132 @@ void main() {
         preferences.getStringList('profile_pending_v2_original-settings'),
         isEmpty,
       );
+      expect(host.calls.where((call) => call.$2 == 'prompt.submit'), isEmpty);
+    },
+  );
+
+  // t_c68f7d17: `_restorePendingForResource` resumes the journaled chat itself.
+  // A refusal there (another writer holds the chat) is that chat's refusal, not
+  // a lost workspace. The key is dropped from the journal: keeping it would make
+  // every reconnect retry a refusal that only the other writer can lift, and
+  // the "superseded" check after pending restoration would loop forever.
+  for (final refusal in [
+    JsonRpcError(
+      'session.resume',
+      'session not owned',
+      code: 4090,
+      reason: 'SESSION_NOT_OWNED',
+    ),
+    JsonRpcError(
+      'session.resume',
+      'runtime_coordination_required',
+      code: 4001,
+      reason: 'runtime_coordination_required',
+    ),
+  ]) {
+    testWidgets(
+      'pending restoration keeps the server connected when resume is refused '
+      '(${refusal.reason})',
+      (tester) async {
+        host
+          ..running = false
+          ..resumeError = refusal;
+        await restorePendingFixture();
+        expect(controller.connectionStatus.recoveryProblem, isNull);
+        expect(
+          controller.connectionStatus.description,
+          isNot('Conversation unavailable'),
+        );
+        expect(controller.error, isNull);
+        expect(
+          controller.connectionStatus.phase,
+          ServerConnectionPhase.connected,
+        );
+        expect(controller.current!.reconnectScheduled, isFalse);
+        expect(
+          preferences.getStringList('profile_pending_v2_original-settings'),
+          isEmpty,
+          reason: 'a refused chat is dropped from the pending journal',
+        );
+        expect(host.calls.where((call) => call.$2 == 'prompt.submit'), isEmpty);
+        final attempts = host.calls
+            .where((call) => call.$2 == 'session.resume')
+            .length;
+        await tester.pump(const Duration(seconds: 60));
+        expect(
+          host.calls.where((call) => call.$2 == 'session.resume'),
+          hasLength(attempts),
+          reason: 'no retry loop for a refusal only the other writer can lift',
+        );
+      },
+    );
+  }
+
+  // The refused pending chat is already live in memory: it was opened while its
+  // key was still journaled, so `_resumeRetainedChat`'s sweep skips it and only
+  // pending restoration resumes it. The refusal must put that very chat into
+  // offline reading, not just drop the journal key.
+  testWidgets(
+    'pending restoration puts an already open chat into offline reading '
+    'when its resume is refused as not owned',
+    (tester) async {
+      const journalKey = 'profile_pending_v2_original-settings';
+      final saved = [
+        jsonEncode(
+          ProfileSessionKey(controller.current!.scope, 'same').toJson(),
+        ),
+      ];
+      await preferences.setStringList(journalKey, saved);
+      final connection = controller.connection;
+      controller.dispose();
+      host
+        ..running = false
+        ..resumeFailures = 1;
+      controller = ProfileWorkspaceController(
+        connectionIdentity: 'original-settings',
+        access: ConnectionAccess(connection: connection, dashboardOAuth: null),
+        preferences: preferences,
+        appPreferences: appPreferences,
+        gatewayFactory: host.gateway,
+      );
+      host.calls.clear();
+      await controller.initialize();
+      // The first restore failed: the key is still journaled and no chat exists.
+      expect(preferences.getStringList(journalKey), saved);
+      expect(controller.current!.chats['same'], isNull);
+      final chat = (await controller.openSession(
+        ProfileSessionKey(controller.current!.scope, 'same'),
+      ))!;
+      expect(chat.reading.messages, isNotEmpty);
+      expect(controller.current!.chats['same'], same(chat));
+      expect(chat.runtime.offline, isFalse);
+      expect(preferences.getStringList(journalKey), saved);
+      host
+        ..resumeFailures = 0
+        ..resumeError = JsonRpcError(
+          'session.resume',
+          'session not owned',
+          code: 4090,
+          reason: 'SESSION_NOT_OWNED',
+        );
+      host.calls.clear();
+      await controller.reconnect(chat.key.workspace);
+      expect(
+        host.calls.where((call) => call.$2 == 'session.resume'),
+        hasLength(1),
+        reason: 'only pending restoration resumes this chat',
+      );
+      expect(chat.runtime.offline, isTrue);
+      expect(chat.attachmentBlocked, isTrue);
+      expect(chat.runtime.openingError, contains('Sending is unavailable'));
+      expect(controller.current!.chats['same'], same(chat));
+      expect(chat.reading.messages, isNotEmpty);
+      expect(controller.connectionStatus.recoveryProblem, isNull);
+      expect(
+        controller.connectionStatus.phase,
+        ServerConnectionPhase.connected,
+      );
+      expect(preferences.getStringList(journalKey), isEmpty);
       expect(host.calls.where((call) => call.$2 == 'prompt.submit'), isEmpty);
     },
   );
