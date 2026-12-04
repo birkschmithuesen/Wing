@@ -41,7 +41,7 @@ the README feature list current for every future change.
 - **Upstream:** no network access in this run, so `tarkilhk/Wing` was not checked;
   the same catch mapping exists in this tree's upstream-derived code and is likely
   identical upstream, worth an upstream issue.
-- **Merge:** pending (branch `wing/t_9104e6af-wing-new-chat-in-project-fails-with-not`) · **Card:** t_9104e6af
+- **Merge:** 019d2a89 (branch `wing/t_9104e6af-wing-new-chat-in-project-fails-with-not`) · **Card:** t_9104e6af
 
 ## 2026-12-02
 
