@@ -11,6 +11,25 @@ commit between that base and `origin/voice-offline` to date, newest first.
 See [AGENTS.md](AGENTS.md#fork-changelog) for the rule that keeps this file and
 the README feature list current for every future change.
 
+## 2026-12-05
+
+### Fewer serial-blocking RPCs: search and context-gauge gates (not yet wired)
+- **What:** two fork-owned modules, `lib/fork/search_gate.dart` (server chat
+  search needs 3+ characters; a superseded in-flight result is dropped) and
+  `lib/fork/context_refresh_gate.dart` (automatic context refreshes at most
+  every 30 s per chat, none while a resume for that chat is in flight; user
+  refreshes and completed turns always pass). Both are unit-tested with named
+  mutants. They are **not hooked into core yet**: the hooks edit
+  `chat_browser_data.dart` / `profile_workspace_controller.dart` and wait for
+  Birk's go (proposed as FCP-4). No user-visible change and no UI element yet.
+  Third item (visible chat first on reconnect) needed no change: since
+  t_edbdd961 `_performReconnect` already resumes the visible chat alone first
+  and the others in batches of 3 afterwards.
+- **Why:** the gateway runs one socket's RPCs one at a time, so every extra
+  search or context read queues behind a slow `session.resume` (7-14 s under
+  load). The upstream search field already debounces at 350 ms.
+- **Merge commit:** pending. **Card:** t_3a4bf822
+
 ## 2026-12-03
 
 ### New chat in a project no longer says "project change was not acknowledged" when the create reply is lost, and the retry adopts the orphan
