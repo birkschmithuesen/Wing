@@ -515,6 +515,47 @@ void main() {
     expect(chat.contextLoading, isFalse);
   });
 
+  // Fork (t_3a4bf822, mutants in test/fork/context_refresh_gate_test.dart):
+  // session.info arrives often; each one used to send two reads that queue
+  // behind whatever slow call is already on the serial gateway socket.
+  int breakdownReads() =>
+      host.calls.where((c) => c.$2 == 'session.context_breakdown').length;
+  Future<void> settle() =>
+      Future<void>.delayed(const Duration(milliseconds: 20));
+
+  test(
+    'a burst of session.info sends one context read, not one each',
+    () async {
+      final chat = await controller.createChat(canDispatch: () => true);
+      await settle();
+      final before = breakdownReads();
+      host.event('a', 'session.info', {});
+      host.event('a', 'session.info', {});
+      host.event('a', 'session.info', {});
+      await settle();
+      expect(breakdownReads() - before, lessThan(2));
+      expect(chat.contextError, isNull);
+    },
+  );
+
+  test(
+    'a completed turn refreshes the gauge again inside the interval',
+    () async {
+      final chat = await controller.createChat(canDispatch: () => true);
+      host.event('a', 'session.info', {});
+      await settle();
+      final before = breakdownReads();
+      host.event('a', 'session.info', {});
+      await settle();
+      expect(breakdownReads(), before);
+      host.event('a', 'message.start', {});
+      host.event('a', 'session.info', {});
+      await settle();
+      expect(breakdownReads(), before + 1);
+      expect(chat.contextError, isNull);
+    },
+  );
+
   test('active turns admit breakdown reads and retry after failure', () async {
     final chat = await controller.createChat(canDispatch: () => true);
     host.event('a', 'message.start', {});
