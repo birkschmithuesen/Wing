@@ -200,7 +200,8 @@ segments appear once; identical words in different segments remain separate.
 The context ring's occupancy read (`session.context_breakdown` plus
 `session.stats`) is sent at most once per 30 s per chat when it is triggered by
 opening a chat or by `session.info`, again at once after a new turn, and never
-while a reconnect is resuming that chat; an explicit ring refresh, a model or
+while a reconnect is resuming that chat (a ring without a value yet, a failed
+read and a model-setting change are never throttled); an explicit ring refresh, a model or
 route change and a compression always read. Fork-owned:
 `lib/fork/context_refresh_gate.dart`, verified by
 `test/fork/context_refresh_gate_test.dart` and `test/profile_context_usage_test.dart`.
