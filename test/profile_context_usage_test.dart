@@ -19,7 +19,8 @@ import 'package:wing/core/widgets/context_ring.dart';
 import 'profile_connection_identity_test.dart' show identityTestConnection;
 import 'profile_workspace_controller_test.dart' show Host;
 import 'support/profile_intelligence_fixture.dart';
-import 'support/composer_fixture.dart' show emitChatEvent;
+import 'support/composer_fixture.dart'
+    show WorkspaceRuntimeFixture, emitChatEvent;
 import 'package:wing/core/models/chat_intelligence.dart';
 import 'package:wing/core/models/model_choice.dart';
 
@@ -43,6 +44,7 @@ void main() {
   late Host host;
   late ProfileWorkspaceController controller;
   late AppPreferences appPreferences;
+  late WorkspaceRuntimeFixture runtimes;
   Completer<Map<String, dynamic>>? pending;
   late Map<String, dynamic> breakdownResponse;
   const snapshot = {
@@ -61,6 +63,7 @@ void main() {
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
     host = Host();
+    runtimes = WorkspaceRuntimeFixture();
     pending = null;
     breakdownResponse = snapshot;
     final preferences = await SharedPreferences.getInstance();
@@ -71,6 +74,7 @@ void main() {
         dashboardOAuth: null,
       ),
       connectionIdentity: 'context-test',
+      runtimeFactory: runtimes.create,
       preferences: preferences,
       appPreferences: appPreferences,
       gatewayFactory: (scope) {
@@ -553,6 +557,63 @@ void main() {
       await settle();
       expect(breakdownReads(), greaterThan(before));
       expect(chat.contextError, isNull);
+    },
+  );
+
+  // Fork (FCP-4, t_d26758c2): an automatic refresh sent while the chat is
+  // reconnecting only queues behind the 7-14 s session.resume on the serial
+  // socket. A message.start changes the gate state, so the 30 s spacing cannot
+  // be what blocks the read: only the reconnecting hook can.
+  int contextReads() => host.calls
+      .where(
+        (c) => c.$2 == 'session.context_breakdown' || c.$2 == 'session.stats',
+      )
+      .length;
+
+  test(
+    'a gauge with a value sends no automatic read while the chat reconnects',
+    () async {
+      final chat = await controller.createChat(canDispatch: () => true);
+      await controller.refreshContext(chat);
+      await settle();
+      expect(chat.context, isNotNull);
+      expect(chat.contextError, isNull);
+      host.event('a', 'message.start', {});
+      final runtime = runtimes.forChat(chat);
+      runtime.beginRecovery();
+      expect(chat.runtime.reconnecting, isTrue);
+      final before = contextReads();
+      host.event('a', 'session.info', {});
+      await settle();
+      expect(contextReads(), before);
+
+      runtime.recovered();
+      expect(chat.runtime.reconnecting, isFalse);
+      host.event('a', 'session.info', {});
+      await settle();
+      expect(contextReads(), greaterThan(before));
+    },
+  );
+
+  // Decision (kept on purpose): an unknown occupancy still refreshes while
+  // reconnecting. The gauge would stay empty until the resume ends, and the
+  // pair queues behind the resume only once. The flows 'refetches context when
+  // a resumed session becomes ready' and 'late pre-ready breakdown' need it.
+  test(
+    'an unknown gauge still refreshes once while the chat reconnects',
+    () async {
+      final chat = await controller.createChat(canDispatch: () => true);
+      breakdownResponse = {'context_max': 0};
+      await controller.refreshContext(chat);
+      await settle();
+      expect(chat.context, isNull);
+      host.event('a', 'message.start', {});
+      runtimes.forChat(chat).beginRecovery();
+      expect(chat.runtime.reconnecting, isTrue);
+      final before = breakdownReads();
+      host.event('a', 'session.info', {});
+      await settle();
+      expect(breakdownReads(), before + 1);
     },
   );
 
