@@ -36,7 +36,8 @@ the README feature list current for every future change.
 ### Test-only: reconnect hook of the context gate is now pinned
 - **What:** `test/profile_context_usage_test.dart` proves a gauge with a value gets no automatic read while the chat reconnects (and one after), and that an unknown gauge still refreshes once (kept on purpose). The M3 note in `test/fork/search_gate_test.dart` no longer claims the view debounce is tested.
 - **Why:** mutating `resumeInFlight: chat.runtime.reconnecting` to `false` survived the suite.
-- **Merge commit:** pending. **Card:** t_d26758c2
+- **Open path (t_0e65527e):** a second test calls `refreshHistory` twice and proves the second open inside 30 s sends no `session.context_breakdown`/`session.stats` (first open is the positive control). Mutant: `_refreshContextAuto` -> `refreshContext` in `_refreshHistory`.
+- **Merge commit:** pending. **Card:** t_d26758c2, t_0e65527e
 
 ## 2026-12-03
 

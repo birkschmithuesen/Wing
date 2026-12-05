@@ -595,6 +595,34 @@ void main() {
     },
   );
 
+  // Fork (FCP-4, t_0e65527e): the chat-open path (`refreshHistory`) goes through
+  // the same gate. Mutant: `_refreshContextAuto(chat)` -> `refreshContext(chat)`
+  // in `_refreshHistory` makes the second open send its reads again.
+  test(
+    'opening a chat twice inside 30 s sends the context reads once',
+    () async {
+      final chat = await controller.createChat(canDispatch: () => true);
+      await controller.refreshContext(chat);
+      await settle();
+      expect(chat.context, isNotNull);
+      // A new turn changes the gate state, so the first open passes it.
+      host.event('a', 'message.start', {});
+      await settle();
+
+      final beforeFirst = contextReads();
+      await controller.refreshHistory(chat);
+      await settle();
+      // Positive control: the history read succeeded and the hook sent reads.
+      expect(chat.reading.historyError, isNull);
+      expect(contextReads(), greaterThan(beforeFirst));
+
+      final beforeSecond = contextReads();
+      await controller.refreshHistory(chat);
+      await settle();
+      expect(contextReads(), beforeSecond);
+    },
+  );
+
   // Decision (kept on purpose): an unknown occupancy still refreshes while
   // reconnecting. The gauge would stay empty until the resume ends, and the
   // pair queues behind the resume only once. The flows 'refetches context when
