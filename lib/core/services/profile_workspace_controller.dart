@@ -3867,21 +3867,23 @@ class ProfileWorkspaceController extends ChangeNotifier {
   Future<void> _refreshContextAuto(ProfileChat chat) {
     // Only a gauge that already shows a value is throttled; a model-setting
     // change in progress, an unknown occupancy or a failed read always refresh.
+    // The gate is asked first so that a bypassed refresh is still recorded.
+    final gated = _contextGate.allow(
+      chat,
+      state: (
+        chat._runtime.turnRevision,
+        chat._model,
+        chat._provider,
+        chat._reasoningEffort,
+        chat._fastMode,
+      ),
+      resumeInFlight: chat.runtime.reconnecting,
+    );
     final allowed =
+        gated ||
         chat._changingIntelligence ||
         chat._context == null ||
-        chat._contextError != null ||
-        _contextGate.allow(
-          chat,
-          state: (
-            chat._runtime.turnRevision,
-            chat._model,
-            chat._provider,
-            chat._reasoningEffort,
-            chat._fastMode,
-          ),
-          resumeInFlight: chat.runtime.reconnecting,
-        );
+        chat._contextError != null;
     return allowed ? refreshContext(chat) : Future<void>.value();
   }
 
