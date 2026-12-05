@@ -11983,12 +11983,22 @@
       "provenance": "tracked"
     },
     {
+      "path": "lib/fork/context_refresh_gate.dart",
+      "area": "lib",
+      "provenance": "tracked"
+    },
+    {
       "path": "lib/fork/lost_create.dart",
       "area": "lib",
       "provenance": "tracked"
     },
     {
       "path": "lib/fork/network_gate.dart",
+      "area": "lib",
+      "provenance": "tracked"
+    },
+    {
+      "path": "lib/fork/search_gate.dart",
       "area": "lib",
       "provenance": "tracked"
     },
@@ -13413,6 +13423,11 @@
       "provenance": "tracked"
     },
     {
+      "path": "test/fork/context_refresh_gate_test.dart",
+      "area": "test",
+      "provenance": "tracked"
+    },
+    {
       "path": "test/fork/lost_create_test.dart",
       "area": "test",
       "provenance": "tracked"
@@ -13434,6 +13449,11 @@
     },
     {
       "path": "test/fork/resume_connection_burst_test.dart",
+      "area": "test",
+      "provenance": "tracked"
+    },
+    {
+      "path": "test/fork/search_gate_test.dart",
       "area": "test",
       "provenance": "tracked"
     },

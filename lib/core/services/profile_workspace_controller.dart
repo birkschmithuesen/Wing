@@ -97,6 +97,7 @@ import 'server_connection_status.dart';
 import 'workspace_snapshot_store.dart';
 import '../models/gateway_sensitive_prompt.dart';
 import 'android_share_intent_service.dart';
+import '../../fork/context_refresh_gate.dart';
 import '../../fork/lost_create.dart';
 import '../../fork/transient_send.dart';
 import '../../voice_offline/completed_replies.dart';
@@ -3699,7 +3700,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
     );
     if (refreshed && currentRead()) {
       chat._runtime.reconcileHistoricalActivity();
-      final contextRead = refreshContext(chat);
+      final contextRead = _refreshContextAuto(chat);
       if (awaitContext) {
         await contextRead;
       } else {
@@ -3857,6 +3858,33 @@ class ProfileWorkspaceController extends ChangeNotifier {
         }),
       );
     });
+  }
+
+  // Fork (FCP-4, t_3a4bf822): the open and session-ready paths both refresh
+  // the gauge within seconds, and a reconnect resume holds the serial socket.
+  final _contextGate = ContextRefreshGate();
+
+  Future<void> _refreshContextAuto(ProfileChat chat) {
+    // Only a gauge that already shows a value is throttled; a model-setting
+    // change in progress, an unknown occupancy or a failed read always refresh.
+    // The gate is asked first so that a bypassed refresh is still recorded.
+    final gated = _contextGate.allow(
+      chat,
+      state: (
+        chat._runtime.turnRevision,
+        chat._model,
+        chat._provider,
+        chat._reasoningEffort,
+        chat._fastMode,
+      ),
+      resumeInFlight: chat.runtime.reconnecting,
+    );
+    final allowed =
+        gated ||
+        chat._changingIntelligence ||
+        chat._context == null ||
+        chat._contextError != null;
+    return allowed ? refreshContext(chat) : Future<void>.value();
   }
 
   Future<void> refreshContext(
@@ -9946,7 +9974,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
         // Cold resume can answer before the agent exists. Its ready event may
         // still have no measured usage; fetch the server's history estimate.
         if (event.data['lazy'] != true) {
-          unawaited(refreshContext(chat));
+          unawaited(_refreshContextAuto(chat));
         }
         if (!chat._sessionControlReadAttempted) {
           unawaited(refreshSessionControl(chat));

@@ -1,4 +1,5 @@
 import '../../fork/lost_create.dart';
+import '../../fork/search_gate.dart';
 import 'server_files_browser.dart';
 import '../models/transcript_message.dart';
 import 'package:wing/core/models/chat_runtime.dart';
@@ -1468,7 +1469,8 @@ final class ChatBrowserData extends ChangeNotifier {
       _searchError = null;
       _searchLimited = false;
     }
-    if (query.isEmpty) {
+    // Fork (FCP-4, t_3a4bf822): no server search for a short prefix.
+    if (query.isEmpty || !SearchGate.allows(query)) {
       _pendingSearch.clear();
       _retryableSearch.clear();
       _searching = false;

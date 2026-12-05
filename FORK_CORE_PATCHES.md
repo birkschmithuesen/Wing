@@ -57,3 +57,25 @@ Logic in `lib/fork/lost_create.dart`; marked hooks:
 | `lib/core/services/chat_browser_data.dart` | New chat error text in `BrowserActionSession.perform` catch | `lib/fork/lost_create.dart` | t_9104e6af |
 | `lib/core/services/profile_workspace_controller.dart` | `_createOwnedChat` calls `LostCreate.create` instead of `gateway.createSession` | `lib/fork/lost_create.dart` | t_9104e6af |
 | `lib/core/services/profile_workspace_controller.dart` | `_replaceExpiredDraftRuntime` calls `LostCreate.create` instead of `gateway.createSession` | `lib/fork/lost_create.dart` | t_2ec64718 |
+
+## FCP-4: fewer serial-blocking RPCs (t_3a4bf822)
+
+The gateway runs one socket's RPCs one at a time, so every extra request queues
+behind a slow `session.resume` (7-14 s under load). Logic in fork modules; marked hooks:
+
+| File | Hook | Fork module | Card |
+| --- | --- | --- | --- |
+| `lib/core/services/chat_browser_data.dart` | `_search` treats a query under 3 characters like an empty one (no `sessions/search`) | `lib/fork/search_gate.dart` | t_3a4bf822 |
+| `lib/core/services/profile_workspace_controller.dart` | `_refreshContextAuto` replaces `refreshContext` in the chat-open path and the `session.info` handler; field `_contextGate` | `lib/fork/context_refresh_gate.dart` | t_3a4bf822 |
+
+- **Not changed:** `session.stats` stays in `refreshContext`. The server's
+  `session.context_breakdown` (`gateway/session_tui_reads.py`,
+  `agent/context_breakdown.py::compute_session_context_breakdown`) returns
+  `context_used/max/percent/source` but not `config_context_length` (the gauge's
+  pinned state) or the compression count, and the gauge prefers stats'
+  `context_tokens`; so it is not provable that the breakdown alone carries the totals.
+- **Reconnect order:** already visible-first since t_edbdd961; no core edit.
+- **Upstream issue:** pending (not posted)
+- **PR-candidate branch:** `upstream-fix/fewer-serial-rpcs`
+- **Drop condition:** remove when upstream's chat search requires a minimum query
+  length and its context refresh is deduplicated and skipped during a resume.

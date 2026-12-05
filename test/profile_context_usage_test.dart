@@ -19,7 +19,8 @@ import 'package:wing/core/widgets/context_ring.dart';
 import 'profile_connection_identity_test.dart' show identityTestConnection;
 import 'profile_workspace_controller_test.dart' show Host;
 import 'support/profile_intelligence_fixture.dart';
-import 'support/composer_fixture.dart' show emitChatEvent;
+import 'support/composer_fixture.dart'
+    show WorkspaceRuntimeFixture, emitChatEvent;
 import 'package:wing/core/models/chat_intelligence.dart';
 import 'package:wing/core/models/model_choice.dart';
 
@@ -43,6 +44,7 @@ void main() {
   late Host host;
   late ProfileWorkspaceController controller;
   late AppPreferences appPreferences;
+  late WorkspaceRuntimeFixture runtimes;
   Completer<Map<String, dynamic>>? pending;
   late Map<String, dynamic> breakdownResponse;
   const snapshot = {
@@ -61,6 +63,7 @@ void main() {
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
     host = Host();
+    runtimes = WorkspaceRuntimeFixture();
     pending = null;
     breakdownResponse = snapshot;
     final preferences = await SharedPreferences.getInstance();
@@ -71,6 +74,7 @@ void main() {
         dashboardOAuth: null,
       ),
       connectionIdentity: 'context-test',
+      runtimeFactory: runtimes.create,
       preferences: preferences,
       appPreferences: appPreferences,
       gatewayFactory: (scope) {
@@ -514,6 +518,132 @@ void main() {
     expect(chat.context!.categories.single.tokens, 200);
     expect(chat.contextLoading, isFalse);
   });
+
+  // Fork (t_3a4bf822, mutants in test/fork/context_refresh_gate_test.dart):
+  // session.info arrives often; each one used to send two reads that queue
+  // behind whatever slow call is already on the serial gateway socket.
+  int breakdownReads() =>
+      host.calls.where((c) => c.$2 == 'session.context_breakdown').length;
+  Future<void> settle() =>
+      Future<void>.delayed(const Duration(milliseconds: 20));
+
+  test(
+    'a burst of session.info sends one context read, not one each',
+    () async {
+      final chat = await controller.createChat(canDispatch: () => true);
+      await settle();
+      final before = breakdownReads();
+      host.event('a', 'session.info', {});
+      host.event('a', 'session.info', {});
+      host.event('a', 'session.info', {});
+      await settle();
+      expect(breakdownReads() - before, lessThan(2));
+      expect(chat.contextError, isNull);
+    },
+  );
+
+  test(
+    'a completed turn refreshes the gauge again inside the interval',
+    () async {
+      final chat = await controller.createChat(canDispatch: () => true);
+      host.event('a', 'session.info', {});
+      await settle();
+      final before = breakdownReads();
+      host.event('a', 'session.info', {});
+      await settle();
+      expect(breakdownReads(), before);
+      host.event('a', 'message.start', {});
+      host.event('a', 'session.info', {});
+      await settle();
+      expect(breakdownReads(), greaterThan(before));
+      expect(chat.contextError, isNull);
+    },
+  );
+
+  // Fork (FCP-4, t_d26758c2): an automatic refresh sent while the chat is
+  // reconnecting only queues behind the 7-14 s session.resume on the serial
+  // socket. A message.start changes the gate state, so the 30 s spacing cannot
+  // be what blocks the read: only the reconnecting hook can.
+  int contextReads() => host.calls
+      .where(
+        (c) => c.$2 == 'session.context_breakdown' || c.$2 == 'session.stats',
+      )
+      .length;
+
+  test(
+    'a gauge with a value sends no automatic read while the chat reconnects',
+    () async {
+      final chat = await controller.createChat(canDispatch: () => true);
+      await controller.refreshContext(chat);
+      await settle();
+      expect(chat.context, isNotNull);
+      expect(chat.contextError, isNull);
+      host.event('a', 'message.start', {});
+      final runtime = runtimes.forChat(chat);
+      runtime.beginRecovery();
+      expect(chat.runtime.reconnecting, isTrue);
+      final before = contextReads();
+      host.event('a', 'session.info', {});
+      await settle();
+      expect(contextReads(), before);
+
+      runtime.recovered();
+      expect(chat.runtime.reconnecting, isFalse);
+      host.event('a', 'session.info', {});
+      await settle();
+      expect(contextReads(), greaterThan(before));
+    },
+  );
+
+  // Fork (FCP-4, t_0e65527e): the chat-open path (`refreshHistory`) goes through
+  // the same gate. Mutant: `_refreshContextAuto(chat)` -> `refreshContext(chat)`
+  // in `_refreshHistory` makes the second open send its reads again.
+  test(
+    'opening a chat twice inside 30 s sends the context reads once',
+    () async {
+      final chat = await controller.createChat(canDispatch: () => true);
+      await controller.refreshContext(chat);
+      await settle();
+      expect(chat.context, isNotNull);
+      // A new turn changes the gate state, so the first open passes it.
+      host.event('a', 'message.start', {});
+      await settle();
+
+      final beforeFirst = contextReads();
+      await controller.refreshHistory(chat);
+      await settle();
+      // Positive control: the history read succeeded and the hook sent reads.
+      expect(chat.reading.historyError, isNull);
+      expect(contextReads(), greaterThan(beforeFirst));
+
+      final beforeSecond = contextReads();
+      await controller.refreshHistory(chat);
+      await settle();
+      expect(contextReads(), beforeSecond);
+    },
+  );
+
+  // Decision (kept on purpose): an unknown occupancy still refreshes while
+  // reconnecting. The gauge would stay empty until the resume ends, and the
+  // pair queues behind the resume only once. The flows 'refetches context when
+  // a resumed session becomes ready' and 'late pre-ready breakdown' need it.
+  test(
+    'an unknown gauge still refreshes once while the chat reconnects',
+    () async {
+      final chat = await controller.createChat(canDispatch: () => true);
+      breakdownResponse = {'context_max': 0};
+      await controller.refreshContext(chat);
+      await settle();
+      expect(chat.context, isNull);
+      host.event('a', 'message.start', {});
+      runtimes.forChat(chat).beginRecovery();
+      expect(chat.runtime.reconnecting, isTrue);
+      final before = breakdownReads();
+      host.event('a', 'session.info', {});
+      await settle();
+      expect(breakdownReads(), before + 1);
+    },
+  );
 
   test('active turns admit breakdown reads and retry after failure', () async {
     final chat = await controller.createChat(canDispatch: () => true);

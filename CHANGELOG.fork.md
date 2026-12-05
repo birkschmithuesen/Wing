@@ -11,6 +11,34 @@ commit between that base and `origin/voice-offline` to date, newest first.
 See [AGENTS.md](AGENTS.md#fork-changelog) for the rule that keeps this file and
 the README feature list current for every future change.
 
+## 2026-12-05
+
+### Fewer serial-blocking RPCs: search minimum length and context-gauge gate
+- **What:** (1) Server chat search is only sent for a query of 3+ characters
+  (`lib/fork/search_gate.dart`, hook in `ChatBrowserData._search`); upstream's
+  350 ms debounce and search generation already collapse and supersede typing.
+  (2) The context gauge's automatic refreshes (chat open, `session.info`) are
+  sent at most every 30 s per chat, again right after a new turn, and not while
+  a reconnect resume of that chat is in flight (`lib/fork/context_refresh_gate.dart`,
+  hook `_refreshContextAuto` in `profile_workspace_controller.dart`); explicit
+  refresh, model/route change and compression are unchanged. (3) Visible-chat-first
+  resume on reconnect needed no change (t_edbdd961 already does it; covered by
+  `test/fork/visible_chat_resume_priority_test.dart`). `session.stats` is kept in
+  the refresh: the server's breakdown lacks `config_context_length` and the
+  compression count (see FCP-4). Core hooks listed as FCP-4. No UI element added.
+  Tests with request-sequence assertions: `test/chat_browser_data_test.dart`,
+  `test/profile_context_usage_test.dart`; named mutants in the headers of
+  `test/fork/search_gate_test.dart` and `test/fork/context_refresh_gate_test.dart`.
+- **Why:** the gateway runs one socket's RPCs one at a time, so every extra
+  search or context read queues behind a slow `session.resume` (7-14 s under load).
+- **Merge commit:** pending. **Card:** t_3a4bf822
+
+### Test-only: reconnect hook of the context gate is now pinned
+- **What:** `test/profile_context_usage_test.dart` proves a gauge with a value gets no automatic read while the chat reconnects (and one after), and that an unknown gauge still refreshes once (kept on purpose). The M3 note in `test/fork/search_gate_test.dart` no longer claims the view debounce is tested.
+- **Why:** mutating `resumeInFlight: chat.runtime.reconnecting` to `false` survived the suite.
+- **Open path (t_0e65527e):** a second test calls `refreshHistory` twice and proves the second open inside 30 s sends no `session.context_breakdown`/`session.stats` (first open is the positive control). Mutant: `_refreshContextAuto` -> `refreshContext` in `_refreshHistory`.
+- **Merge commit:** pending. **Card:** t_d26758c2, t_0e65527e
+
 ## 2026-12-03
 
 ### New chat in a project no longer says "project change was not acknowledged" when the create reply is lost, and the retry adopts the orphan
