@@ -67,6 +67,12 @@ within 120 s before the request. The expired-draft replacement on reconnect
 uses the same path. Fork-owned:
 `lib/fork/lost_create.dart`, verified by `test/fork/lost_create_test.dart`.
 
+Searching chat contents asks the server only for a query of three or more
+characters (after trimming); a shorter query still matches loaded titles but
+sends no request, because the server needs 4-10 s for a short prefix and answers
+one socket's requests one at a time. Fork-owned: `lib/fork/search_gate.dart`,
+verified by `test/fork/search_gate_test.dart` and `test/chat_browser_data_test.dart`.
+
 Only saved Hermes projects appear as projects in Wing. Automatic folder groups
 from Hermes, such as a group named `projects` for the profile's default folder,
 are unassigned chats in Wing. Their chats remain visible; those generated groups
