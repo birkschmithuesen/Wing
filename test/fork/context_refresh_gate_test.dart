@@ -7,7 +7,7 @@ import 'package:wing/fork/context_refresh_gate.dart';
 //    a reconnect resume queues two extra requests behind it.
 //  - M2 "no interval": drop the minInterval check -> repeated automatic
 //    refreshes send the pair again every time.
-//  - M3 "turn does not bypass": drop `last.turn == turn &&` -> the gauge stays
+//  - M3 "turn does not bypass": drop `last.state == state &&` -> the gauge stays
 //    stale after a finished turn.
 //  - M4 "shared interval": key the map by a constant -> one chat's refresh
 //    throttles every other chat.
@@ -36,14 +36,14 @@ void main() {
     expect(gate.allow('a'), isTrue);
   });
 
-  test('a completed turn passes inside the interval', () {
-    expect(gate.allow('a', turn: 1), isTrue);
-    expect(gate.allow('a', turn: 1), isFalse);
-    expect(gate.allow('a', turn: 2), isTrue);
+  test('a changed state (turn, model, mode) passes inside the interval', () {
+    expect(gate.allow('a', state: 1), isTrue);
+    expect(gate.allow('a', state: 1), isFalse);
+    expect(gate.allow('a', state: 2), isTrue);
   });
 
   test('a completed turn still waits out a resume in flight', () {
-    expect(gate.allow('a', turn: 1), isTrue);
-    expect(gate.allow('a', turn: 2, resumeInFlight: true), isFalse);
+    expect(gate.allow('a', state: 1), isTrue);
+    expect(gate.allow('a', state: 2, resumeInFlight: true), isFalse);
   });
 }

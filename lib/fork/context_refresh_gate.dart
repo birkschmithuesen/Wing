@@ -19,20 +19,21 @@ class ContextRefreshGate {
   /// distinguishable while a loaded gateway is spared the repeats.
   final Duration minInterval;
   final DateTime Function() _now;
-  final _last = <Object, ({DateTime at, int turn})>{};
+  final _last = <Object, ({DateTime at, Object? state})>{};
 
   /// True when the automatic refresh for [chat] may send its requests; it is
-  /// then recorded. [turn] is the chat's turn revision.
-  bool allow(Object chat, {int turn = 0, bool resumeInFlight = false}) {
+  /// then recorded. [state] is what the gauge depends on besides time (turn
+  /// revision, model, provider, effort, fast mode); a changed [state] passes.
+  bool allow(Object chat, {Object? state, bool resumeInFlight = false}) {
     if (resumeInFlight) return false;
     final now = _now();
     final last = _last[chat];
     if (last != null &&
-        last.turn == turn &&
+        last.state == state &&
         now.difference(last.at) < minInterval) {
       return false;
     }
-    _last[chat] = (at: now, turn: turn);
+    _last[chat] = (at: now, state: state);
     return true;
   }
 }

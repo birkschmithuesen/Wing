@@ -3867,7 +3867,13 @@ class ProfileWorkspaceController extends ChangeNotifier {
   Future<void> _refreshContextAuto(ProfileChat chat) =>
       _contextGate.allow(
         chat,
-        turn: chat._runtime.turnRevision,
+        state: (
+          chat._runtime.turnRevision,
+          chat._model,
+          chat._provider,
+          chat._reasoningEffort,
+          chat._fastMode,
+        ),
         resumeInFlight: chat.runtime.reconnecting,
       )
       ? refreshContext(chat)
