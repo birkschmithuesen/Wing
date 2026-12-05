@@ -33,6 +33,11 @@ the README feature list current for every future change.
   search or context read queues behind a slow `session.resume` (7-14 s under load).
 - **Merge commit:** pending. **Card:** t_3a4bf822
 
+### Test-only: reconnect hook of the context gate is now pinned
+- **What:** `test/profile_context_usage_test.dart` proves a gauge with a value gets no automatic read while the chat reconnects (and one after), and that an unknown gauge still refreshes once (kept on purpose). The M3 note in `test/fork/search_gate_test.dart` no longer claims the view debounce is tested.
+- **Why:** mutating `resumeInFlight: chat.runtime.reconnecting` to `false` survived the suite.
+- **Merge commit:** pending. **Card:** t_d26758c2
+
 ## 2026-12-03
 
 ### New chat in a project no longer says "project change was not acknowledged" when the create reply is lost, and the retry adopts the orphan

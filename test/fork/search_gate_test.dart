@@ -8,8 +8,10 @@ import 'package:wing/fork/search_gate.dart';
 //    (or the `|| !SearchGate.allows(query)` hook in ChatBrowserData._search is
 //    dropped) -> "a" and "ab" hit the gateway (4-10 s each on a loaded server).
 //  - M2 "no trim": the length check uses the untrimmed query -> "a  " passes.
-//  - M3 "no debounce": the browser's 350 ms timer is dropped -> "abc" typed
-//    quickly sends three searches (covered by the chat_browser_data test).
+//  - M3 "no debounce": the browser's 350 ms timer (`_setQuery` in
+//    profile_workspace_browser.dart) is dropped. NOT covered: the data-layer
+//    test only drives data.search() directly, where the minimum length (M1)
+//    keeps "a" and "ab" off the gateway; it does not exercise the view timer.
 void main() {
   test('queries under three characters are not worth a server search', () {
     expect(SearchGate.allows(''), isFalse);

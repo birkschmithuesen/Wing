@@ -1444,11 +1444,11 @@ void main() {
     expect(fixture.attempts.where((a) => a.$2 == 'sessions/search'), isEmpty);
     expect(data.state.searching, isFalse);
   });
-  test('typing abc quickly sends one search per profile, not three', () async {
+  test('short prefixes of abc are gated, so one search per profile', () async {
     await data.refresh(archivedOnly: false);
     fixture.attempts.clear();
-    // Superseded prefixes never reach the gateway: the first two are short and
-    // the browser view debounces the rest.
+    // Data layer only: the first two prefixes are under the minimum length and
+    // never reach the gateway. The view's 350 ms debounce is not exercised here.
     unawaited(data.search('a'));
     unawaited(data.search('ab'));
     await data.search('abc');
