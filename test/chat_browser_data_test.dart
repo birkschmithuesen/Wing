@@ -1434,6 +1434,28 @@ void main() {
     expect(data.state.profiles['personal']?.searchMatches, {'chat-110'});
     expect(data.state.profiles['work']?.searchMatches, {'chat-110'});
   });
+  // Fork (t_3a4bf822, mutant M1 in test/fork/search_gate_test.dart): a short
+  // prefix costs 4-10 s server-side and queues behind everything else.
+  test('a short query sends no server search', () async {
+    await data.refresh(archivedOnly: false);
+    fixture.attempts.clear();
+    await data.search('a');
+    await data.search('ab');
+    expect(fixture.attempts.where((a) => a.$2 == 'sessions/search'), isEmpty);
+    expect(data.state.searching, isFalse);
+  });
+  test('typing abc quickly sends one search per profile, not three', () async {
+    await data.refresh(archivedOnly: false);
+    fixture.attempts.clear();
+    // Superseded prefixes never reach the gateway: the first two are short and
+    // the browser view debounces the rest.
+    unawaited(data.search('a'));
+    unawaited(data.search('ab'));
+    await data.search('abc');
+    final searches = fixture.attempts.where((a) => a.$2 == 'sessions/search');
+    expect(searches.map((a) => a.$3).toSet(), {'abc'});
+    expect(searches.length, data.state.profiles.length);
+  });
   test(
     'disposing prevents late publication and still closes temporary readers',
     () async {
