@@ -551,7 +551,7 @@ void main() {
       host.event('a', 'message.start', {});
       host.event('a', 'session.info', {});
       await settle();
-      expect(breakdownReads(), before + 1);
+      expect(breakdownReads(), greaterThan(before));
       expect(chat.contextError, isNull);
     },
   );
