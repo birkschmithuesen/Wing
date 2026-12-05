@@ -2816,6 +2816,11 @@
       "feature": "app-shell",
       "library": "lib/core/widgets/workspace_profile_navigation.dart"
     },
+    "lib/fork/context_refresh_gate.dart": {
+      "role": "application",
+      "feature": "conversation",
+      "library": "lib/fork/context_refresh_gate.dart"
+    },
     "lib/fork/lost_create.dart": {
       "role": "application",
       "feature": "chat-browser",
@@ -2825,6 +2830,11 @@
       "role": "domain",
       "feature": "connections",
       "library": "lib/fork/network_gate.dart"
+    },
+    "lib/fork/search_gate.dart": {
+      "role": "application",
+      "feature": "chat-browser",
+      "library": "lib/fork/search_gate.dart"
     },
     "lib/fork/silent_turn_notice_filter.dart": {
       "role": "application",

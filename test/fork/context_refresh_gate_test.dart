@@ -40,10 +40,16 @@ void main() {
     expect(gate.allow('a'), isTrue);
     expect(gate.allow('a', turnCompleted: true), isTrue);
     expect(gate.allow('a', userInitiated: true), isTrue);
-    expect(gate.allow('a', userInitiated: true, resumeInFlight: true), isTrue);
+    expect(
+      gate.allow('a', userInitiated: true, resumeInFlight: true),
+      isTrue,
+    );
   });
 
   test('a completed turn still waits out a resume in flight', () {
-    expect(gate.allow('a', turnCompleted: true, resumeInFlight: true), isFalse);
+    expect(
+      gate.allow('a', turnCompleted: true, resumeInFlight: true),
+      isFalse,
+    );
   });
 }
