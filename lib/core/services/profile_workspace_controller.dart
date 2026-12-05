@@ -3864,20 +3864,23 @@ class ProfileWorkspaceController extends ChangeNotifier {
   // the gauge within seconds, and a reconnect resume holds the serial socket.
   final _contextGate = ContextRefreshGate();
 
-  Future<void> _refreshContextAuto(ProfileChat chat) =>
-      _contextGate.allow(
-        chat,
-        state: (
-          chat._runtime.turnRevision,
-          chat._model,
-          chat._provider,
-          chat._reasoningEffort,
-          chat._fastMode,
-        ),
-        resumeInFlight: chat.runtime.reconnecting,
-      )
-      ? refreshContext(chat)
-      : Future<void>.value();
+  Future<void> _refreshContextAuto(ProfileChat chat) {
+    // A model-setting change in progress always refreshes.
+    final allowed =
+        chat._changingIntelligence ||
+        _contextGate.allow(
+          chat,
+          state: (
+            chat._runtime.turnRevision,
+            chat._model,
+            chat._provider,
+            chat._reasoningEffort,
+            chat._fastMode,
+          ),
+          resumeInFlight: chat.runtime.reconnecting,
+        );
+    return allowed ? refreshContext(chat) : Future<void>.value();
+  }
 
   Future<void> refreshContext(
     ProfileChat chat, {
