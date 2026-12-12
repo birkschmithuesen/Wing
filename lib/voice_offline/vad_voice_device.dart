@@ -32,6 +32,10 @@ abstract interface class VadVoiceDevice {
   Future<void> keepScreenOn(bool on);
   Future<int> deleteVadDebugRecordings();
 
+  /// Plays a short standalone cue tone: `ready` (the microphone is live
+  /// again after read-aloud) or `ended` (the conversation loop ended on its own).
+  Future<void> playCue(String kind);
+
   /// Opens the classic-SCO link for [reason] and keeps it open across every
   /// following vad round (dictation, listening-in, read-aloud barge-in)
   /// until [closeMicLink] — a car kit's SCO channel otherwise opens and
@@ -101,6 +105,9 @@ mixin AndroidVadVoice implements VadVoiceDevice {
   Future<int> deleteVadDebugRecordings() async =>
       await _channel.invokeMethod<int>('deleteVadDebugRecordings') ??
       0;
+  @override
+  Future<void> playCue(String kind) =>
+      _channel.invokeMethod('playCue', {'kind': kind});
   @override
   Future<bool> openMicLink(String reason) async =>
       await _channel.invokeMethod<bool>('openMicLink', {

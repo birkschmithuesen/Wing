@@ -38,6 +38,7 @@ class VoiceOfflineHandler(
             "finishVad" -> vad.finish(id, call.argument<Int>("startWindow") ?: 0, call.argument<Int>("endWindow") ?: 0,
                 call.argument<Int>("atWindow") ?: 0, call.argument<String>("reason").orEmpty(),
                 call.argument<Map<String, Any?>>("config") ?: emptyMap(), call.argument<List<List<Int>>>("chunks"), result)
+            "playCue" -> { vad.playCue(call.argument<String>("kind").orEmpty()); result.success(null) }
             "deleteVadDebugRecordings" -> result.success(debugStore.deleteAll())
             "vadModelStatus" -> result.success(models.status())
             "installVadModel" -> { models.install(); result.success(null) }

@@ -14,6 +14,7 @@ This is `birkschmithuesen/Wing`, a fork of [`tarkilhk/Wing`](https://github.com/
 - [Offline behaviour](docs/CAR_MODE.md)
 - [Conversation mode releases its microphone wakelock when the loop ends](CHANGELOG.fork.md#backgroundvoiceservice-now-releases-its-wakelock-when-the-conversation-loop-ends)
 - [Optional "ready" beep when conversation listening starts](docs/VOICE_BARGE_IN.md#settings)
+- [Conversation mode no longer dies silently: live-activity keep-alive, journaled loop-end reasons, "ready" cue after read-aloud and an "ended" tone](docs/VOICE_BARGE_IN.md#settings)
 - [A backgrounded active group discussion polls at most once a minute instead of reconnecting every 5 seconds](CHANGELOG.fork.md#a-backgrounded-active-group-discussion-stops-reconnectingre-authenticating-every-5-seconds)
 - [Hermes Cloud sign-in backs off instead of looping against a buggy token expiry](CHANGELOG.fork.md#hermes-cloud-sign-in-no-longer-rotates-its-refresh-token-in-a-tight-loop-against-a-buggy-expiry)
 - [Scheduled-tasks admin pages stop polling while backgrounded; a watchdog logs any component that keeps waking the app](CHANGELOG.fork.md#scheduled-tasks-admin-timers-stop-ticking-on-pause-instead-of-only-gating-their-callback-plus-a-background-wake-up-watchdog)

@@ -63,6 +63,16 @@ for the cue, and only when it is not opening for playback; every internal
 restart (`_decided`, `_replace`, the probe) stays cue-less regardless of this
 setting.
 
+The same switch also covers the "ready" cue after read-aloud (card
+t_2148d2e5): when the last queued reply finished and a listen round is open
+(the microphone is live again), one ready beep plays. The path that reopens a
+dictation after read-aloud beeps by itself (its start cue), so it never gets a
+second one. Separately, when the conversation loop ends on its own (idle
+backstop, error, a call, lost focus, a reply that cannot continue; not Stop,
+Cancel recording, Stop speech, mode off or the notification Stop) a distinct
+"conversation ended" tone plays, governed by the general cue setting
+(`voice.vad_cues`). Every loop end is journaled with its reason.
+
 The row's subtitle states the current restriction:
 
 | State | Subtitle |

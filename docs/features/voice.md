@@ -16,6 +16,7 @@ Feature ID: `voice`.
 - `voice.live-voice` — Choose a GPT-Live voice in the existing Voice settings; retain separate subscription/API choices on the phone. Apply changes to the next call and report an unsupported plugin voice before negotiation.
 
 - `voice.live-preview` — Play or stop a bundled sample of the selected subscription voice beside its settings picker, offline without microphone access or provider usage. API previews are explicitly unavailable. Changing settings, leaving the page or backgrounding stops playback.
+- `voice.conversation-loop` — Fork conversation mode keeps its microphone hold alive while a conversation is alive (listen rounds, dictation, read-aloud, a running agent turn), so a long turn no longer ends the loop; every loop end records a reason (diagnostic journal `voice.loop_end`, logcat `WingBargeIn loop end reason=`); a distinct “conversation ended” tone plays when the loop ends on its own, and a “ready” cue plays when read-aloud ends and the microphone is live (see [barge-in settings](../VOICE_BARGE_IN.md#settings)). Both cues follow the existing cue settings.
 
 ## How to get to it (user POV)
 

@@ -26,6 +26,12 @@ the README feature list current for every future change.
   in the diagnostic journal as `voice.loop_end` (exported with the diagnostic
   logs) and in logcat as `WingBargeIn loop end reason=...`; the native hold
   also journals `voice.hold_stop`.
+  (3) A distinct "conversation ended" tone (`TONE_PROP_NACK`, method
+  `playCue('ended')`) plays when the loop ends for any reason but the user's own
+  action; it follows `voice.vad_cues`. (4) A "ready" cue (`playCue('ready')`)
+  plays when the read-aloud queue drains over an open listen round; it follows
+  `voice.vad_cues` and the existing `voice.conversation_start_cue` (no new
+  toggle). The reopened-dictation path keeps its own start beep, no double.
 - **Why:** a barge-in round restarting silently during an agent turn longer than
   10 minutes never changed the listening state, so the backstop stopped the hold,
   `cancel()` ended the loop and the mic never reopened after the reply.

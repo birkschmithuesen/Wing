@@ -350,6 +350,16 @@ class WorkspaceVoiceDriver extends ChangeNotifier {
     unawaited(host.run(() => host.dictate(chat)));
   }
 
+  /// Plays a standalone cue tone when [enabled] allows it (settings.cues, and
+  /// for `ready` the conversation start cue). Best effort, never throws.
+  void _cue(String kind, bool Function(VoiceOfflinePrefs) enabled) {
+    if (vadRoute() != true) return;
+    if (!enabled(VoiceOfflinePrefs.read(_controller.preferences))) return;
+    unawaited(
+      VadVoiceDevice.of(device).playCue(kind).catchError((Object _) {}),
+    );
+  }
+
   /// Anything that ends the hands-free conversation loop.
   void endLoop([String reason = 'endLoop']) {
     _endReason = reason;
@@ -377,7 +387,9 @@ class WorkspaceVoiceDriver extends ChangeNotifier {
       VoiceSwitchHolders.screenOn(device).set(host, value != null);
     }
     if (value == null && _conversationKey != null) {
-      loopEnds.record(_endReason ?? 'unspecified');
+      final reason = _endReason ?? 'unspecified';
+      loopEnds.record(reason);
+      if (!LoopEndLog.explicit(reason)) _cue('ended', (o) => o.cues);
     }
     _endReason = null;
     if (value != _conversationKey) {
@@ -538,7 +550,14 @@ class WorkspaceVoiceDriver extends ChangeNotifier {
         if (bargeIn.listening && bargeIn.chat == chat.key) {
           // Read-aloud ended: the open round replaces the reopened dictation
           // and uses the normal rules once no other reply waits to be read.
-          if (autoSpeakQueue.isEmpty) bargeIn.setPlayback(false);
+          if (autoSpeakQueue.isEmpty) {
+            bargeIn.setPlayback(false);
+            // The open round is the microphone coming back: say so. The
+            // reopened-dictation path below beeps by itself (its start cue).
+            if (bargeIn.listener.phase == ListenPhase.listening) {
+              _cue('ready', (o) => o.cues && o.conversationStartCue);
+            }
+          }
           if (chat.voiceBusy) awaitingReply = true;
           return;
         }

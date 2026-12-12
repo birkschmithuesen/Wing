@@ -107,6 +107,12 @@ class VadCapture(
         r.reader = thread(name = "WingVad") { read(r) }
     }
 
+    /** Standalone cues from Dart: "ready" = mic live again after read-aloud, "ended" = the conversation
+     *  loop ended on its own (distinct negative tone, unlike the start beep and the ack). */
+    fun playCue(kind: String) {
+        cue(if (kind == "ended") ToneGenerator.TONE_PROP_NACK else ToneGenerator.TONE_PROP_BEEP, wait = false)
+    }
+
     /** [wait] keeps the "listening" cue out of the recording (about 250 ms before capture starts). */
     private fun cue(tone: Int, wait: Boolean) {
         try {
