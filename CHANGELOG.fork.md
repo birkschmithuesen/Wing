@@ -32,6 +32,12 @@ the README feature list current for every future change.
   plays when the read-aloud queue drains over an open listen round; it follows
   `voice.vad_cues` and the existing `voice.conversation_start_cue` (no new
   toggle). The reopened-dictation path keeps its own start beep, no double.
+  (5) Focus-loss ANR (`Waited 5000ms for FocusEvent(hasFocus=false)`):
+  `VadCapture.pause()` (called from `MainActivity.onPause`) no longer runs
+  `AudioRecord.stop()` and the reader join (up to 500 ms, unbounded if the audio
+  HAL stalls) on the main thread; the error reaches Dart at once, the teardown
+  runs on a worker and only the mic link release returns to the main thread.
+  Not reproducible off-device; see the card report for what was ruled out.
 - **Why:** a barge-in round restarting silently during an agent turn longer than
   10 minutes never changed the listening state, so the backstop stopped the hold,
   `cancel()` ended the loop and the mic never reopened after the reply.
