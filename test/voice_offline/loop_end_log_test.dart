@@ -57,10 +57,17 @@ void main() {
     });
 
     testWidgets('Cancel recording keeps the loop and records no end', (tester) async {
-      await h.vadConversationTurn(tester);
+      // A dictation round is open (no listen round), so the control exists.
+      await h.listenTurn(false);
+      await h.vadRoute();
+      await h.conversationMode(true);
+      await h.show(tester);
+      await tester.tap(find.byTooltip('Dictate message'));
+      await h.settle(tester);
       journal.clear();
       await tester.tap(find.byTooltip('Cancel recording'));
       await h.settle(tester);
+      expect(h.vadStarts(), 2, reason: 'Cancel reopened a round: loop alive');
       expect(journal.where((l) => l.contains('voice.loop_end')), isEmpty);
     });
 

@@ -198,6 +198,18 @@ void main() {
   // Card t_2148d2e5 E1: the native idle backstop (10 min) used to be pushed
   // out only when the listening state changed, so a silent listen restart
   // during a long agent turn let it expire and end a live conversation.
+  // The BackgroundVoice future chain must start inside the test's fake-async
+  // zone, so these tests build their own instance instead of using setUp's.
+  void freshVoice() {
+    voice.dispose();
+    host = _Host();
+    voice = BackgroundVoice(
+      host,
+      onStopped: () => stops++,
+      alive: () => alive,
+    );
+  }
+
   Future<int> longestSilence(WidgetTester tester, int minutes) async {
     var longest = 0;
     var since = 0;
@@ -217,6 +229,7 @@ void main() {
   testWidgets('a live conversation keeps the hold alive through a long turn', (
     tester,
   ) async {
+    freshVoice();
     voice.sync(want: true);
     await tester.pump();
     // 25 minutes of agent turn with no listening state change at all.
@@ -231,6 +244,7 @@ void main() {
     tester,
   ) async {
     alive = false;
+    freshVoice();
     voice.sync(want: true);
     await tester.pump();
     final longest = await longestSilence(tester, 25);
@@ -241,6 +255,7 @@ void main() {
   });
 
   testWidgets('keep-alive stops with the hold', (tester) async {
+    freshVoice();
     voice.sync(want: true);
     await tester.pump();
     voice.sync(want: false);
