@@ -29,6 +29,10 @@ class BackgroundVoiceChannel(private val activity: Activity, messenger: BinaryMe
             BackgroundVoiceService.listening(call.argument<Boolean>("on") == true)
             return result.success(null)
         }
+        if (call.method == "touch") {
+            BackgroundVoiceService.touch()
+            return result.success(null)
+        }
         if (call.method != "hold") return result.notImplemented()
         if (call.argument<Boolean>("on") != true) {
             release()

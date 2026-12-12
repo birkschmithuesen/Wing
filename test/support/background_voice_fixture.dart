@@ -6,6 +6,7 @@ class BackgroundVoiceFixture implements BackgroundVoiceHost {
   final holds = <bool>[];
   bool grant = true;
   final listens = <bool>[];
+  var touches = 0;
   final _stopped = StreamController<String>.broadcast(sync: true);
 
   @override
@@ -16,6 +17,9 @@ class BackgroundVoiceFixture implements BackgroundVoiceHost {
     holds.add(on);
     return on && grant;
   }
+
+  @override
+  Future<void> touch() async => touches++;
 
   @override
   Future<void> listening(bool on) async => listens.add(on);

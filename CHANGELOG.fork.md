@@ -11,6 +11,20 @@ commit between that base and `origin/voice-offline` to date, newest first.
 See [AGENTS.md](AGENTS.md#fork-changelog) for the rule that keeps this file and
 the README feature list current for every future change.
 
+## 2026-12-12
+
+### Conversation loop no longer dies silently (idle backstop, loop-end reasons, cues)
+- **What:** (1) The native 10-minute idle backstop of `BackgroundVoiceService`
+  is now fed by real conversation activity: Dart sends a cheap `touch` on every
+  listen round start/restart (including silent restarts), dictation edge and
+  read-aloud edge, plus a 2-minute heartbeat while a conversation is alive
+  (listen round, dictation, read-aloud, agent turn in flight). Only an
+  orphaned hold (no conversation in Dart) can still expire.
+- **Why:** a barge-in round restarting silently during an agent turn longer than
+  10 minutes never changed the listening state, so the backstop stopped the hold,
+  `cancel()` ended the loop and the mic never reopened after the reply.
+- **Merge commit:** `<pending>` (card t_2148d2e5)
+
 ## 2026-12-05
 
 ### Fewer serial-blocking RPCs: search minimum length and context-gauge gate

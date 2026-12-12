@@ -89,7 +89,20 @@ class WorkspaceVoiceDriver extends ChangeNotifier {
   late final background = BackgroundVoice(
     backgroundHost ?? AndroidBackgroundVoiceHost.instance,
     onStopped: cancel,
+    alive: _conversationAlive,
   );
+
+  /// Real conversation activity on the Dart side (card t_2148d2e5 E1): the
+  /// native idle backstop must not end a loop that is only waiting on the
+  /// agent, a listen round, a dictation or a read-aloud.
+  bool _conversationAlive() {
+    if (_conversationKey == null) return false;
+    return awaitingReply ||
+        bargeIn.listening ||
+        _voiceInput.active ||
+        _voiceOutput.owner != null ||
+        (_controller.current?.chat?.voiceBusy ?? false);
+  }
 
   /// Keeps a connected car kit's SCO link open for a whole hands-free
   /// conversation - dictation, listening-in and read-aloud barge-in -
@@ -383,6 +396,7 @@ class WorkspaceVoiceDriver extends ChangeNotifier {
     // screen's applyDraft.
     final wasActive = _voiceWasActive;
     _voiceWasActive = _voiceInput.active;
+    background.touch();
     if (_voiceInput.active) return;
     if (_voiceInput.error != null || _voiceInput.notice != null) {
       conversation = null;
@@ -406,6 +420,9 @@ class WorkspaceVoiceDriver extends ChangeNotifier {
   bool _voiceWasActive = false;
 
   void _bargeInChanged() {
+    // Every listen round start/restart notifies, including the silent
+    // restarts that never change [BargeInCoordinator.listening].
+    background.touch();
     background.listening(bargeIn.listening);
     if (!bargeIn.listening) _flushQueuedReplies();
   }
@@ -479,6 +496,7 @@ class WorkspaceVoiceDriver extends ChangeNotifier {
       unawaited(bargeIn.close('turnEnd').catchError((Object _) {}));
     }
     host.voiceOwner = chat.key;
+    background.touch();
     final access = _controller.access;
     final profile = chat.key.workspace.profileName;
     autoSpeakQueue.add(
@@ -489,6 +507,7 @@ class WorkspaceVoiceDriver extends ChangeNotifier {
         () => HermesVoice.forConnection(access, profile),
       ),
       (finished) {
+        background.touch();
         if (!finished) {
           // Stop speech, a newer playback or a failure ends the conversation,
           // unless the user already tapped the microphone again or a barge-in
