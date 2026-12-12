@@ -12063,6 +12063,11 @@
       "provenance": "tracked"
     },
     {
+      "path": "lib/voice_offline/loop_end_log.dart",
+      "area": "lib",
+      "provenance": "tracked"
+    },
+    {
       "path": "lib/voice_offline/sentence_splitter.dart",
       "area": "lib",
       "provenance": "tracked"
@@ -15533,6 +15538,11 @@
       "provenance": "tracked"
     },
     {
+      "path": "test/voice_offline/loop_end_log_test.dart",
+      "area": "test",
+      "provenance": "tracked"
+    },
+    {
       "path": "test/voice_offline/sentence_splitter_test.dart",
       "area": "test",
       "provenance": "tracked"
@@ -15589,6 +15599,11 @@
     },
     {
       "path": "test/voice_offline/workspace_conversation_test.dart",
+      "area": "test",
+      "provenance": "tracked"
+    },
+    {
+      "path": "test/voice_offline/workspace_cues_test.dart",
       "area": "test",
       "provenance": "tracked"
     },
