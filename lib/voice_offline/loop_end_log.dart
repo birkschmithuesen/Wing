@@ -1,5 +1,5 @@
-import 'barge_in_policy.dart';
 import '../core/services/connection_diagnostics.dart';
+import 'barge_in_policy.dart';
 
 /// One recorded end of the hands-free conversation loop.
 class LoopEnd {

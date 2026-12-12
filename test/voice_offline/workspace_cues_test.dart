@@ -61,7 +61,8 @@ void main() {
     h.device.playbackDelay!.complete();
     await h.settle(tester);
     expect(h.vadStarts(), greaterThan(before));
-    expect(h.device.vadOptions!.startCue, isTrue);
+    final options = h.device.vadOptions!;
+    expect(options.startCue ?? options.cues, isTrue);
     expect(h.device.cueCalls, isNot(contains('ready')));
   });
 

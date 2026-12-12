@@ -87,7 +87,7 @@ class WorkspaceVoiceDriver extends ChangeNotifier {
   VoiceInputController get _voiceInput => host.voiceInput;
   VoiceOutputController get _voiceOutput => host.voiceOutput;
 
-  late final background = BackgroundVoice(
+  late final BackgroundVoice background = BackgroundVoice(
     backgroundHost ?? AndroidBackgroundVoiceHost.instance,
     onStopped: () => cancel('background:${background.lastStopReason}'),
     alive: _conversationAlive,
