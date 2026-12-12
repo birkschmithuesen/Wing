@@ -20,6 +20,7 @@ import 'barge_in_policy.dart';
 import 'car_mic_session.dart';
 import 'chat_voice_view.dart';
 import 'headphone_route.dart';
+import 'loop_end_log.dart';
 import 'speech_queue.dart';
 import 'turn_listener.dart';
 import 'vad_voice_device.dart';
@@ -88,7 +89,7 @@ class WorkspaceVoiceDriver extends ChangeNotifier {
 
   late final background = BackgroundVoice(
     backgroundHost ?? AndroidBackgroundVoiceHost.instance,
-    onStopped: cancel,
+    onStopped: () => cancel('background:${background.lastStopReason}'),
     alive: _conversationAlive,
   );
 
@@ -164,8 +165,8 @@ class WorkspaceVoiceDriver extends ChangeNotifier {
   }
 
   /// Ends the voice session (the screen's cancel).
-  void cancel() {
-    endLoop();
+  void cancel([String reason = 'cancel']) {
+    endLoop(reason);
     host.voiceOwner = null;
     autoSpeakQueue.clear();
     queuedUnsolicitedReplies.clear();
@@ -350,7 +351,14 @@ class WorkspaceVoiceDriver extends ChangeNotifier {
   }
 
   /// Anything that ends the hands-free conversation loop.
-  void endLoop() => conversation = null;
+  void endLoop([String reason = 'endLoop']) {
+    _endReason = reason;
+    conversation = null;
+  }
+
+  /// Why the loop ended, newest first (card t_2148d2e5).
+  late final loopEnds = LoopEndLog();
+  String? _endReason;
 
   /// Car mode (docs/CAR_MODE.md). [carSend] makes the next transcript count
   /// as hands-free, so the big button sends on every input route.
@@ -368,6 +376,10 @@ class WorkspaceVoiceDriver extends ChangeNotifier {
     if ((_conversationKey == null) != (value == null)) {
       VoiceSwitchHolders.screenOn(device).set(host, value != null);
     }
+    if (value == null && _conversationKey != null) {
+      loopEnds.record(_endReason ?? 'unspecified');
+    }
+    _endReason = null;
     if (value != _conversationKey) {
       unawaited(bargeIn.close('conversationEnd').catchError((Object _) {}));
       if (value == null) unawaited(carMic.end('end').catchError((Object _) {}));
@@ -399,7 +411,7 @@ class WorkspaceVoiceDriver extends ChangeNotifier {
     background.touch();
     if (_voiceInput.active) return;
     if (_voiceInput.error != null || _voiceInput.notice != null) {
-      conversation = null;
+      endLoop(_voiceInput.error != null ? 'error' : 'notice');
       return;
     }
     if (wasActive && !_voiceInput.finishedOnItsOwn && !carSend) {
@@ -449,13 +461,19 @@ class WorkspaceVoiceDriver extends ChangeNotifier {
   /// microphone only reopens once the queue drained after the last one.
   void _speakCompletedReply(({ProfileChat chat, String text}) reply) {
     if (!host.mounted || !loopFocus || host.liveVoiceActive) {
-      conversation = null;
+      endLoop(
+        !host.mounted
+            ? 'replyNotMounted'
+            : host.liveVoiceActive
+            ? 'call'
+            : 'focusLost',
+      );
       return;
     }
     final offline = VoiceOfflinePrefs.read(_controller.preferences);
     // Car mode's own loop switch overrides the saved setting while active.
     final conversationLoopOn = car.active ? car.loopOn : offline.conversation;
-    if (!conversationLoopOn) conversation = null;
+    if (!conversationLoopOn) endLoop('modeOff');
     if (!(offline.autoSpeak || offline.conversation || car.active)) {
       return;
     }
@@ -467,7 +485,7 @@ class WorkspaceVoiceDriver extends ChangeNotifier {
     // aloud then, so the loop cannot wait for a reply that never plays.
     final settings = _controller.appPreferences.current.voiceOutputSettings;
     if (settings == null) {
-      conversation = null;
+      endLoop('noOutputSettings');
       return;
     }
     // An unsolicited reply (e.g. a background job's own turn) must never end
@@ -512,7 +530,9 @@ class WorkspaceVoiceDriver extends ChangeNotifier {
           // Stop speech, a newer playback or a failure ends the conversation,
           // unless the user already tapped the microphone again or a barge-in
           // stopped the reply (its listen round keeps the conversation).
-          if (!_voiceInput.active && !bargeIn.listening) conversation = null;
+          if (!_voiceInput.active && !bargeIn.listening) {
+            endLoop('speechNotFinished');
+          }
           return;
         }
         if (bargeIn.listening && bargeIn.chat == chat.key) {
@@ -561,27 +581,38 @@ class WorkspaceVoiceDriver extends ChangeNotifier {
       _flushQueuedReplies();
       return false;
     }
-    final ok =
-        host.mounted &&
-        conversation == chat.key &&
-        loopFocus &&
-        host.currentChat == chat &&
-        !_controller.switching &&
-        !chat.voiceBusy &&
-        !chat.voiceOpening &&
-        !chat.voiceCommandRunning &&
-        !chat.voiceChangingAnswer &&
-        !chat.voiceEditingQueue &&
-        !chat.needsUserInput &&
-        !host.liveVoiceActive &&
-        !_voiceInput.active &&
-        _voiceOutput.owner == null &&
-        autoSpeakQueue.isEmpty &&
-        (car.active
-            ? car.loopOn
-            : VoiceOfflinePrefs.read(_controller.preferences).conversation);
-    if (!ok) conversation = null;
-    return ok;
+    final blocker = _continueBlocker(chat);
+    if (blocker != null) endLoop('canContinue:$blocker');
+    return blocker == null;
+  }
+
+  /// The first condition that stops the loop from reopening the microphone,
+  /// or null when it may continue; named in the loop-end reason.
+  String? _continueBlocker(ProfileChat chat) {
+    final checks = <String, bool>{
+      'unmounted': !host.mounted,
+      'chatChanged': conversation != chat.key,
+      'focusLost': !loopFocus,
+      'notCurrentChat': host.currentChat != chat,
+      'switching': _controller.switching,
+      'voiceBusy': chat.voiceBusy,
+      'voiceOpening': chat.voiceOpening,
+      'commandRunning': chat.voiceCommandRunning,
+      'changingAnswer': chat.voiceChangingAnswer,
+      'editingQueue': chat.voiceEditingQueue,
+      'needsUserInput': chat.needsUserInput,
+      'call': host.liveVoiceActive,
+      'dictating': _voiceInput.active,
+      'speaking': _voiceOutput.owner != null,
+      'speechQueued': !autoSpeakQueue.isEmpty,
+      'modeOff': !(car.active
+          ? car.loopOn
+          : VoiceOfflinePrefs.read(_controller.preferences).conversation),
+    };
+    for (final check in checks.entries) {
+      if (check.value) return check.key;
+    }
+    return null;
   }
 
   /// Conversation mode: send a dictation the recognizer ended on its own.
@@ -627,7 +658,7 @@ class WorkspaceVoiceDriver extends ChangeNotifier {
         !host.onChatsDestination ||
         text.isEmpty ||
         text.startsWith('/')) {
-      conversation = null;
+      endLoop('turnPrecondition');
       return;
     }
     if (_controller.recovering ||
@@ -642,7 +673,7 @@ class WorkspaceVoiceDriver extends ChangeNotifier {
     final actions = host.composerActions(chat);
     if (chat.voiceBusy) {
       if (actions[ComposerAction.steer] != null) {
-        conversation = null;
+        endLoop('steerUnavailable');
         return;
       }
       awaitingReply = true;
@@ -653,7 +684,7 @@ class WorkspaceVoiceDriver extends ChangeNotifier {
       return;
     }
     if (actions[ComposerAction.send] != null) {
-      conversation = null;
+      endLoop('sendUnavailable');
       return;
     }
     car.logDelivery(CarDelivery.send);
@@ -668,7 +699,7 @@ class WorkspaceVoiceDriver extends ChangeNotifier {
     );
     if (chat.voiceBusy) openListen(chat);
     if (!chat.voiceBusy && !_voiceInput.active && _voiceOutput.owner == null) {
-      conversation = null;
+      endLoop('turnNotRunning');
     }
   }
 
@@ -804,12 +835,12 @@ class WorkspaceVoiceDriver extends ChangeNotifier {
 
   /// Cancel recording / Stop speech also end the conversation loop.
   void cancelRecording() {
-    endLoop();
+    endLoop('cancelRecording');
     unawaited(_voiceInput.cancel());
   }
 
   void stopSpeech() {
-    endLoop();
+    endLoop('stopSpeech');
     unawaited(_voiceOutput.stop());
   }
 }

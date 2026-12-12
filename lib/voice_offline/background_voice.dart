@@ -63,8 +63,9 @@ class BackgroundVoice {
     this.alive,
     this.heartbeat = const Duration(minutes: 2),
   }) {
-    _subscription = _host.stopped.listen((_) {
+    _subscription = _host.stopped.listen((reason) {
       if (!_held) return;
+      lastStopReason = reason;
       _held = false;
       _want = false;
       _shown = false;
@@ -92,6 +93,9 @@ class BackgroundVoice {
   bool _shown = false;
 
   bool get held => _held;
+
+  /// The reason the native side gave for the last stop it ended on its own.
+  String? lastStopReason;
 
   /// Held while Wing is not in the foreground (screen off, other app).
   bool get screenOff => _held && !_resumed;

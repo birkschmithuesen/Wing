@@ -18,6 +18,7 @@ import android.os.SystemClock
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import com.tarkilhk.wing.DiagnosticRuntime
 import com.tarkilhk.wing.MainActivity
 import com.tarkilhk.wing.R
 
@@ -81,6 +82,7 @@ class BackgroundVoiceService : Service() {
     private fun finish(reason: String) {
         val resolved = stopReason.resolve(reason) ?: return
         Log.i(TAG, "stop reason=$resolved")
+        DiagnosticRuntime.record("voice.hold_stop", mapOf("reason" to resolved))
         onStopped?.invoke(resolved)
         stopSelf()
     }

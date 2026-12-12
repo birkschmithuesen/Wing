@@ -20,6 +20,12 @@ the README feature list current for every future change.
   read-aloud edge, plus a 2-minute heartbeat while a conversation is alive
   (listen round, dictation, read-aloud, agent turn in flight). Only an
   orphaned hold (no conversation in Dart) can still expire.
+  (2) Every end of the conversation loop records a reason (`idleTimeout`,
+  `error`, `notice`, `focusLost`, `stopSpeech`, `call`, `canContinue:<condition>`,
+  `background:<native reason>`, ...): last 50 in memory (`LoopEndLog`), every one
+  in the diagnostic journal as `voice.loop_end` (exported with the diagnostic
+  logs) and in logcat as `WingBargeIn loop end reason=...`; the native hold
+  also journals `voice.hold_stop`.
 - **Why:** a barge-in round restarting silently during an agent turn longer than
   10 minutes never changed the listening state, so the backstop stopped the hold,
   `cancel()` ended the loop and the mic never reopened after the reply.
