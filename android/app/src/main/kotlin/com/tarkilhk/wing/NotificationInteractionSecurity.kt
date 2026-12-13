@@ -343,12 +343,11 @@ internal interface NotificationPrefs {
     fun commitString(key: String, value: String): Boolean
 }
 
+internal class NotificationStores(val handles: NotificationHandleStore, val dismissals: PendingDismissalQueue)
+
 // Production wiring (the only construction path used by ChatNotifications): rendering,
 // receivers and method-channel handlers run on the main thread, so every deferred write
 // goes to [writer] (a single thread, in order).
-internal class NotificationStores(val handles: NotificationHandleStore, val dismissals: PendingDismissalQueue)
-
-/** The only place ChatNotifications builds its stores; every write is deferred to [writer]. */
 internal fun productionNotificationStores(prefs: NotificationPrefs, writer: java.util.concurrent.Executor) =
     NotificationStores(deferredHandleStore(prefs, writer), deferredDismissalQueue(prefs, writer))
 

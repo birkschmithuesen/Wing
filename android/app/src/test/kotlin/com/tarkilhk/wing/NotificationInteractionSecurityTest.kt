@@ -520,8 +520,8 @@ class NotificationInteractionSecurityTest {
             assertTrue(writer.threads.isNotEmpty())
             assertFalse("Stores built for ChatNotifications must not commit on the caller",
                 writer.threads.contains(Thread.currentThread()))
-            assertTrue(writer.prefs.values.getValue("handles").contains(token))
-            assertTrue(writer.prefs.values.containsKey("pending"))
+            assertTrue(writer.values.getValue("handles").contains(token))
+            assertTrue(writer.values.containsKey("pending"))
         } finally { writer.executor.shutdownNow() }
     }
 

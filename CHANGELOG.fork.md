@@ -15,8 +15,9 @@ the README feature list current for every future change.
 
 ### Notification ANR fix: call-site wiring and flush retry pinned by tests
 - **What:** `ChatNotifications.handles()/dismissals()` now build their stores only
-  through `deferredHandleStore`/`deferredDismissalQueue`, which take a small
-  `NotificationPrefs` interface (fake-able on the JVM). New tests assert that no
+  through `productionNotificationStores` (wrapping `deferredHandleStore`/
+  `deferredDismissalQueue`), which takes a small `NotificationPrefs` interface
+  (fake-able on the JVM). New tests assert that no
   `commit()` runs on the calling thread (m14a/q14a), that a failed dismissal
   flush is retried by the next `flush()` (q1), and that the oversize guard in
   the dismissal queue load rejects a blob the parser would accept (q7).
