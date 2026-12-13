@@ -16,7 +16,10 @@ void main() {
   });
   tearDown(() => h.tearDown());
 
-  Future<void> readAloudWithOpenRound(WidgetTester tester) async {
+  Future<void> readAloudWithOpenRound(
+    WidgetTester tester, {
+    bool finish = true,
+  }) async {
     h.route.route = HeadphoneRouteFixture.headphones;
     await h.controller.preferences.setString(
       VoiceOfflinePrefs.bargeInPlaybackKey,
@@ -27,6 +30,7 @@ void main() {
     await h.completeReply(tester, 'Long reply read aloud.');
     expect(find.text('Listening'), findsOneWidget);
     expect(h.device.cueCalls, isEmpty, reason: 'nothing before the reply ends');
+    if (!finish) return;
     h.device.playbackDelay!.complete();
     await h.settle(tester);
   }
@@ -36,6 +40,25 @@ void main() {
   ) async {
     await readAloudWithOpenRound(tester);
     expect(h.device.cueCalls, ['ready']);
+  });
+
+  testWidgets('no ready cue when the user barged in and the round is already '
+      'transcribing', (tester) async {
+    // Targets m7 (`if (bargeIn.listener.phase == ListenPhase.listening)` ->
+    // `if (true)` in the read-aloud settle callback). Caveat: a barge-in
+    // stops the read-aloud, so its settle callback takes the unfinished
+    // branch and never reaches the guard; I found no workspace flow that
+    // ends read-aloud normally while the round is transcribing, so this
+    // test pins the observable behaviour but may not discriminate m7.
+    await readAloudWithOpenRound(tester, finish: false);
+    h.device.vadTranscript = 'Interrupting you';
+    await h.windows(tester, 0.95, 40);
+    h.device.playbackDelay!.complete();
+    await h.settle(tester);
+    await h.windows(tester, 0.1, 60);
+    expect(h.device.cueCalls, isNot(contains('ready')));
+    await tester.tap(find.text('Stop listening'));
+    await h.settle(tester);
   });
 
   testWidgets('no ready cue with cues off or the conversation cue off', (
