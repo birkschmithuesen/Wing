@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:wing/core/controllers/voice_input_controller.dart';
 import 'package:wing/core/controllers/voice_output_controller.dart';
+import 'package:wing/core/models/composer_action.dart';
 import 'package:wing/core/models/profile_session_key.dart';
 import 'package:wing/core/services/profile_workspace_controller.dart';
 import 'package:wing/voice_offline/chat_voice_view.dart';
@@ -41,6 +42,18 @@ class _Host implements WorkspaceVoiceHost {
   set voiceOwner(ProfileSessionKey? key) {}
   @override
   Future<void> run(Future<void> Function() action) => action();
+
+  /// The send the turn-start tests drive: returns without the chat turning
+  /// busy, like the send RPC resolving before the gateway's turn start.
+  Future<void> Function()? onSend;
+  @override
+  Map<ComposerAction, String?> composerActions(ProfileChat chat) => const {};
+  @override
+  Future<void> performComposerAction(
+    ProfileChat chat,
+    ComposerAction action, {
+    bool conversation = false,
+  }) async => onSend?.call();
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
@@ -340,6 +353,102 @@ void main() {
       await flush();
       expect(driver.bargeIn.listening, isTrue, reason: 'the guard was reached');
       expect(h.device.cueCalls, isEmpty);
+    });
+  });
+
+  group('turn start after a conversation send (t_0d1735b5)', () {
+    // The send RPC resolves before the gateway's turn-start event flips the
+    // chat busy; the loop must survive that gap.
+    late WorkspaceVoiceDriver driver;
+    late _Host host;
+
+    Future<void> wait(int ms) =>
+        Future<void>.delayed(Duration(milliseconds: ms));
+
+    setUp(() async {
+      await h.vadRoute();
+      await h.conversationMode(true);
+      host = _Host(
+        h.controller,
+        VoiceInputController(device: h.device),
+        VoiceOutputController(h.device),
+      );
+      driver = WorkspaceVoiceDriver(
+        host: host,
+        device: h.device,
+        backgroundHost: h.background,
+        headphoneHost: h.route,
+        turnStartGrace: const Duration(seconds: 2),
+      );
+      driver.attach();
+      final chat = h.controller.current!.chat!;
+      await h.controller.updateDraft(chat, 'What is the weather?');
+      driver.conversation = chat.key;
+    });
+
+    tearDown(() {
+      driver.endLoop();
+      driver.detach();
+      driver.releaseDevice();
+    });
+
+    test('the grace window is 15 seconds', () {
+      expect(WorkspaceVoiceDriver.defaultTurnStartGrace, const Duration(seconds: 15));
+    });
+
+    test('a turn that turns busy 500 ms after the send keeps the loop and '
+        'opens the listen round', () async {
+      final chat = h.controller.current!.chat!;
+      host.onSend = () async {
+        unawaited(wait(500).then((_) => h.gatewayEvent('message.start')));
+      };
+      await driver.sendConversationTurn(chat);
+      expect(chat.voiceBusy, isFalse, reason: 'the race: not busy yet');
+      expect(driver.conversation, chat.key, reason: 'loop survives the send');
+      expect(driver.awaitingReply, isTrue);
+      await wait(900);
+      expect(chat.voiceBusy, isTrue);
+      expect(driver.conversation, chat.key);
+      expect(driver.bargeIn.listening, isTrue, reason: 'listen round opened');
+      expect(driver.loopEnds.entries, isEmpty);
+      expect(h.device.cueCalls, isNot(contains('ended')));
+      await wait(2000);
+      expect(driver.conversation, chat.key, reason: 'no late timeout');
+    });
+
+    test('a turn that never starts ends the loop with turnNotRunning after '
+        'the grace window', () async {
+      final chat = h.controller.current!.chat!;
+      await driver.sendConversationTurn(chat);
+      await wait(1000);
+      expect(driver.conversation, chat.key, reason: 'still inside the window');
+      await wait(1500);
+      expect(driver.conversation, isNull);
+      expect(driver.loopEnds.entries.map((e) => e.reason), ['turnNotRunning']);
+      expect(h.device.cueCalls, contains('ended'));
+    });
+
+    test('a reply inside the window takes the normal path, no timeout', () async {
+      final chat = h.controller.current!.chat!;
+      await driver.sendConversationTurn(chat);
+      h.gatewayEvent('message.start');
+      h.gatewayEvent('message.complete', {'text': 'Sunny.'});
+      await wait(300);
+      expect(driver.awaitingReply, isFalse, reason: 'the reply was taken');
+      await wait(2500);
+      expect(
+        driver.loopEnds.entries.map((e) => e.reason),
+        isNot(contains('turnNotRunning')),
+      );
+    });
+
+    test('the driver reports the open turn-start wait', () async {
+      final chat = h.controller.current!.chat!;
+      await driver.sendConversationTurn(chat);
+      expect(driver.awaitingTurnStart, isTrue);
+      h.gatewayEvent('message.start');
+      await wait(50);
+      expect(driver.awaitingTurnStart, isFalse);
     });
   });
 }

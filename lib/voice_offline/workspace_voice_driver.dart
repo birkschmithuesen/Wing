@@ -76,7 +76,15 @@ class WorkspaceVoiceDriver extends ChangeNotifier {
     required this.device,
     this.backgroundHost,
     this.headphoneHost,
+    this.turnStartGrace = defaultTurnStartGrace,
   });
+
+  /// How long a conversation send that returned before the chat turned busy
+  /// waits for the gateway's turn start before the loop ends with
+  /// `turnNotRunning` (card t_0d1735b5: the send RPC resolves before the
+  /// turn-start event flips the runtime state).
+  static const defaultTurnStartGrace = Duration(seconds: 15);
+  final Duration turnStartGrace;
 
   final WorkspaceVoiceHost host;
   final VoiceDevice device;
@@ -233,6 +241,7 @@ class WorkspaceVoiceDriver extends ChangeNotifier {
   /// dispose part, after [disposeCar]. Also disposes the screen's voice
   /// controllers and the parts that follow them.
   void detach() {
+    _stopTurnStartWait();
     unawaited(_autoSpeak?.cancel());
     if (_conversationKey != null) {
       VoiceSwitchHolders.screenOn(device).set(host, false);
@@ -393,6 +402,7 @@ class WorkspaceVoiceDriver extends ChangeNotifier {
     }
     _endReason = null;
     if (value != _conversationKey) {
+      _stopTurnStartWait();
       unawaited(bargeIn.close('conversationEnd').catchError((Object _) {}));
       if (value == null) unawaited(carMic.end('end').catchError((Object _) {}));
     }
@@ -716,11 +726,61 @@ class WorkspaceVoiceDriver extends ChangeNotifier {
       ComposerAction.send,
       conversation: true,
     );
-    if (chat.voiceBusy) openListen(chat);
-    if (!chat.voiceBusy && !_voiceInput.active && _voiceOutput.owner == null) {
-      endLoop('turnNotRunning');
+    if (chat.voiceBusy) {
+      openListen(chat);
+    } else if (!_voiceInput.active &&
+        _voiceOutput.owner == null &&
+        awaitingReply &&
+        conversation == chat.key) {
+      _awaitTurnStart(chat);
     }
   }
+
+  /// A send accepted before the gateway's turn start flipped the chat busy:
+  /// waits up to [turnStartGrace] on workspace changes. The turn turning busy
+  /// opens the listen round as an immediate busy state would; a reply that
+  /// already arrived or a loop that ended meanwhile drops the wait; nothing
+  /// within the window ends the loop with `turnNotRunning`.
+  void _awaitTurnStart(ProfileChat chat) {
+    _stopTurnStartWait();
+    void check() {
+      if (conversation != chat.key || !awaitingReply) {
+        _stopTurnStartWait();
+      } else if (chat.voiceBusy) {
+        _stopTurnStartWait();
+        openListen(chat);
+      }
+    }
+
+    _turnStartListener = check;
+    _controller.addListener(check);
+    _turnStartTimer = Timer(turnStartGrace, () {
+      _stopTurnStartWait();
+      if (conversation == chat.key &&
+          awaitingReply &&
+          !chat.voiceBusy &&
+          !_voiceInput.active &&
+          _voiceOutput.owner == null) {
+        endLoop('turnNotRunning');
+      }
+    });
+  }
+
+  void _stopTurnStartWait() {
+    _turnStartTimer?.cancel();
+    _turnStartTimer = null;
+    final listener = _turnStartListener;
+    _turnStartListener = null;
+    if (listener != null) _controller.removeListener(listener);
+  }
+
+  Timer? _turnStartTimer;
+  VoidCallback? _turnStartListener;
+
+  /// True while a conversation send waits for its turn to start; the
+  /// screen's turn-ended check must not read the previous turn's failed or
+  /// cancelled state as this turn's.
+  bool get awaitingTurnStart => _turnStartTimer != null;
 
   ListenTarget _listenTarget(ProfileChat chat) => CallbackListenTarget(
     readState: () => chat.listenState,

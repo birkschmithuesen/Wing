@@ -37,6 +37,7 @@ class LoopEndLog {
   static bool explicit(String reason) => const {
     'cancel',
     'endLoop',
+    'workspace:chatChanged',
     'cancelRecording',
     'stopSpeech',
     'modeOff',

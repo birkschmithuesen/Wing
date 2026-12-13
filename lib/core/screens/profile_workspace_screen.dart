@@ -616,13 +616,20 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
       _voice.cancel();
     }
     final loop = _voice.conversation;
-    if (loop != null &&
-        (current == null ||
-            current.key != loop ||
-            current.needsUserInput ||
-            (_voice.awaitingReply && current.voiceTurnEnded))) {
-      _voice.endLoop();
-    }
+    if (loop == null) return;
+    // Own reasons keep each end attributable in the loop-end log. A send
+    // still waiting for its turn to start must not read the previous turn's
+    // failed/cancelled state as its own (t_0d1735b5).
+    final reason = current == null || current.key != loop
+        ? 'workspace:chatChanged'
+        : current.needsUserInput
+        ? 'workspace:needsUserInput'
+        : _voice.awaitingReply &&
+              !_voice.awaitingTurnStart &&
+              current.voiceTurnEnded
+        ? 'workspace:turnEnded'
+        : null;
+    if (reason != null) _voice.endLoop(reason);
   }
 
   void _syncVoiceTarget() {
