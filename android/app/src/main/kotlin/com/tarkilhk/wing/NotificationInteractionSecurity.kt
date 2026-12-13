@@ -336,13 +336,24 @@ internal class PendingDismissalQueue(
     }
 }
 
-// Production wiring: rendering, receivers and method-channel handlers run on the
-// main thread, so every deferred write goes to [writer] (a single thread in order).
-internal fun deferredHandleStore(read: () -> String?, write: (String) -> Boolean, writer: java.util.concurrent.Executor) =
-    NotificationHandleStore(read, write, background = { flush -> writer.execute { flush() } })
+/** The slice of SharedPreferences the notification stores need; fake-able in JVM tests. */
+internal interface NotificationPrefs {
+    fun getString(key: String): String?
+    /** Synchronous commit; callers must only invoke it from the writer thread. */
+    fun commitString(key: String, value: String): Boolean
+}
 
-internal fun deferredDismissalQueue(read: () -> String?, write: (String) -> Boolean, writer: java.util.concurrent.Executor) =
-    PendingDismissalQueue(read, write) { flush -> writer.execute { flush() } }
+// Production wiring (the only construction path used by ChatNotifications): rendering,
+// receivers and method-channel handlers run on the main thread, so every deferred write
+// goes to [writer] (a single thread, in order).
+internal fun deferredHandleStore(prefs: NotificationPrefs, writer: java.util.concurrent.Executor) =
+    NotificationHandleStore({ prefs.getString("handles") }, { prefs.commitString("handles", it) },
+        background = { flush -> writer.execute { flush() } })
+
+internal fun deferredDismissalQueue(prefs: NotificationPrefs, writer: java.util.concurrent.Executor) =
+    PendingDismissalQueue({ prefs.getString("pending") }, { prefs.commitString("pending", it) }) { flush ->
+        writer.execute { flush() }
+    }
 
 /** External shares must carry a read grant and resolve to a different app's provider. */
 internal object ExternalShareUriPolicy {

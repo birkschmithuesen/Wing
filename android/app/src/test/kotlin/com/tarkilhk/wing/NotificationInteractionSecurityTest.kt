@@ -465,13 +465,21 @@ class NotificationInteractionSecurityTest {
         var persisted: String? = null
         val executor: java.util.concurrent.ExecutorService = java.util.concurrent.Executors.newSingleThreadExecutor()
         fun write(value: String): Boolean { threads.add(Thread.currentThread()); persisted = value; return true }
+        /** Fake prefs: reads/commits one slot per key and records the committing thread. */
+        val prefs = object : NotificationPrefs {
+            val values = java.util.concurrent.ConcurrentHashMap<String, String>()
+            override fun getString(key: String) = values[key]
+            override fun commitString(key: String, value: String): Boolean {
+                threads.add(Thread.currentThread()); values[key] = value; persisted = value; return true
+            }
+        }
         fun drain() { executor.submit {}.get(10, java.util.concurrent.TimeUnit.SECONDS) }
     }
 
     @Test fun productionHandleStoreWritesOnTheWriterThreadOnly() {
         val writer = RecordingWriter()
         try {
-            val store = deferredHandleStore({ writer.persisted }, writer::write, writer.executor)
+            val store = deferredHandleStore(writer.prefs, writer.executor)
             val token = store.issue(42, NotificationHandleStore.actionPurpose, action())!!
             assertTrue(store.replace(43, null, null))
             assertTrue(store.invalidate(44))
@@ -479,7 +487,7 @@ class NotificationInteractionSecurityTest {
             assertTrue(writer.threads.isNotEmpty())
             assertFalse("issue/replace/invalidate must not write on the caller",
                 writer.threads.contains(Thread.currentThread()))
-            assertTrue(writer.persisted!!.contains(token))
+            assertTrue(writer.prefs.values.getValue("handles").contains(token))
         } finally { writer.executor.shutdownNow() }
     }
 
@@ -489,15 +497,41 @@ class NotificationInteractionSecurityTest {
     @Test fun productionDismissalQueueWritesOnTheWriterThreadOnly() {
         val writer = RecordingWriter()
         try {
-            val queue = deferredDismissalQueue({ writer.persisted }, writer::write, writer.executor)
+            val queue = deferredDismissalQueue(writer.prefs, writer.executor)
             queue.add(dismissal("a"))
             queue.acknowledge("missing")
             writer.drain()
             assertTrue(writer.threads.isNotEmpty())
             assertFalse("Dismissal persistence must not write on the caller",
                 writer.threads.contains(Thread.currentThread()))
-            assertEquals("a", JSONArray(writer.persisted).getJSONObject(0).getString("interaction_id"))
+            assertEquals("a", JSONArray(writer.prefs.values.getValue("pending")).getJSONObject(0).getString("interaction_id"))
         } finally { writer.executor.shutdownNow() }
+    }
+
+    @Test fun failedDismissalFlushIsRetriedByTheNextFlush() {
+        var persisted: String? = null
+        var allowWrite = false
+        val queued = mutableListOf<() -> Unit>()
+        val queue = PendingDismissalQueue({ persisted }, { if (allowWrite) persisted = it; allowWrite }) { queued.add(it) }
+        queue.add(dismissal("a"))
+        queued.forEach { it() }
+        queued.clear()
+        assertNull(persisted)
+        allowWrite = true
+        assertTrue(queue.flush())
+        assertEquals("a", JSONArray(persisted).getJSONObject(0).getString("interaction_id"))
+    }
+
+    // q7: the guard, not the parser, must reject an oversized blob. Trailing whitespace keeps
+    // the JSON valid, so without the guard the leading dismissal would be parsed and returned.
+    @Test fun oversizedDismissalStorageIsDiscardedWithoutParsing() {
+        val max = NotificationInteractionSchema.maxChars * 512
+        val entry = JSONArray().put(dismissal("a")).toString()
+        val within = entry + " ".repeat(max - entry.length)
+        val oversized = within + " "
+        assertEquals(max, within.length)
+        assertEquals(listOf("a"), PendingDismissalQueue({ within }, { true }) { it() }.all().map { it.getString("interaction_id") })
+        assertEquals(emptyList<JSONObject>(), PendingDismissalQueue({ oversized }, { true }) { it() }.all())
     }
 
     @Test fun pendingDismissalsSurviveRestartAndKeepAcknowledgementOrder() {

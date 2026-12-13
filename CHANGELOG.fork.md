@@ -13,6 +13,19 @@ the README feature list current for every future change.
 
 ## 2026-12-13
 
+### Notification ANR fix: call-site wiring and flush retry pinned by tests
+- **What:** `ChatNotifications.handles()/dismissals()` now build their stores only
+  through `deferredHandleStore`/`deferredDismissalQueue`, which take a small
+  `NotificationPrefs` interface (fake-able on the JVM). New tests assert that no
+  `commit()` runs on the calling thread (m14a/q14a), that a failed dismissal
+  flush is retried by the next `flush()` (q1), and that the oversize guard in
+  the dismissal queue load rejects a blob the parser would accept (q7).
+- **Why:** Mutation review found three surviving mutants of the ANR fix: the
+  call sites could silently go back to synchronous `commit()` on the main thread,
+  and a failed dismissal write could be marked persisted. Behaviour is unchanged.
+- **Merge commit:** pending (branch `wt/t_e9f1f5bb`)
+- **Card:** t_e9f1f5bb
+
 ### Pending notification dismissals off the main thread, handle-store fix pinned by tests
 - **What:** The queue of swiped-away notification dismissals waiting for Dart
   (`PendingDismissalQueue`) is parsed once, kept in memory and persisted on the

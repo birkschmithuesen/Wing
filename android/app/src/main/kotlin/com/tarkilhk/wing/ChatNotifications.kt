@@ -44,16 +44,16 @@ object ChatNotifications {
     private var dismissalQueue: PendingDismissalQueue? = null
     // The first access parses the bounded store once per process on the calling
     // thread; only the per-render serialise/commit work is deferred to handleWriter.
-    @Synchronized private fun handles(context: Context): NotificationHandleStore = handleStore ?: run {
-        val prefs = preferences(context.applicationContext)
-        deferredHandleStore({ prefs.getString("handles", null) },
-            { prefs.edit().putString("handles", it).commit() }, handleWriter).also { handleStore = it }
+    private fun prefsFor(context: Context) = preferences(context.applicationContext).let { prefs ->
+        object : NotificationPrefs {
+            override fun getString(key: String) = prefs.getString(key, null)
+            override fun commitString(key: String, value: String) = prefs.edit().putString(key, value).commit()
+        }
     }
-    @Synchronized private fun dismissals(context: Context): PendingDismissalQueue = dismissalQueue ?: run {
-        val prefs = preferences(context.applicationContext)
-        deferredDismissalQueue({ prefs.getString("pending", null) },
-            { prefs.edit().putString("pending", it).commit() }, handleWriter).also { dismissalQueue = it }
-    }
+    @Synchronized private fun handles(context: Context): NotificationHandleStore = handleStore
+        ?: deferredHandleStore(prefsFor(context), handleWriter).also { handleStore = it }
+    @Synchronized private fun dismissals(context: Context): PendingDismissalQueue = dismissalQueue
+        ?: deferredDismissalQueue(prefsFor(context), handleWriter).also { dismissalQueue = it }
     /** Runs [block] after every store write queued so far has landed (or failed). */
     fun afterPendingWrites(block: () -> Unit) = handleWriter.execute(block)
     fun consumeAction(context: Context, intent: Intent): JSONObject? =
