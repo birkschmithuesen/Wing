@@ -18,7 +18,6 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
-import org.json.JSONArray
 import org.json.JSONObject
 import java.lang.ref.WeakReference
 
@@ -36,20 +35,25 @@ object ChatNotifications {
     private val displayed = mutableMapOf<Int, Map<*, *>>()
     private var observesConfiguration = false
     private var handleStore: NotificationHandleStore? = null
+    private var dismissalQueue: PendingDismissalQueue? = null
     // Rendering runs on the main thread (also on screen-lock reconfiguration);
-    // handle serialisation and commit() must never block input dispatch there.
+    // handle and dismissal serialisation and commit() must never block input
+    // dispatch there. One thread keeps their writes in order.
     private val handleWriter = java.util.concurrent.Executors.newSingleThreadExecutor { task ->
         Thread(task, "wing-notification-handles").apply { isDaemon = true }
     }
     private var directActionHost: Pair<Int, WeakReference<Activity>>? = null
-    private fun handles(context: Context): NotificationHandleStore = handleStore ?: run {
+    private fun storage(context: Context): StringPreferences {
         val prefs = preferences(context.applicationContext)
-        NotificationHandleStore(
-            read = { prefs.getString("handles", null) },
-            write = { prefs.edit().putString("handles", it).commit() },
-            background = { flush -> handleWriter.execute { flush() } },
-        ).also { handleStore = it }
+        return object : StringPreferences {
+            override fun getString(key: String) = prefs.getString(key, null)
+            override fun commitString(key: String, value: String) = prefs.edit().putString(key, value).commit()
+        }
     }
+    private fun handles(context: Context): NotificationHandleStore = handleStore
+        ?: notificationHandleStore(storage(context), handleWriter).also { handleStore = it }
+    private fun dismissals(context: Context): PendingDismissalQueue = dismissalQueue
+        ?: pendingDismissalQueue(storage(context), handleWriter).also { dismissalQueue = it }
     fun consumeAction(context: Context, intent: Intent): JSONObject? =
         consumeIntent(context, intent, NotificationHandleStore.actionPurpose)
     private fun consumeIntent(context: Context, intent: Intent?, purpose: String): JSONObject? = try {
@@ -60,19 +64,6 @@ object ChatNotifications {
     fun mainHandoff(context: Context, value: JSONObject): String? =
         handles(context).issue(value.getInt("notification_id"), NotificationHandleStore.mainPurpose,
             JSONObject(value.toString()))
-    private fun pendingDismissals(context: Context): JSONArray {
-        return try {
-            val raw = preferences(context).getString("pending", "[]") ?: "[]"
-            if (raw.length > NotificationInteractionSchema.maxChars * 512) return JSONArray()
-            val source = JSONArray(raw)
-            val valid = JSONArray()
-            for (index in 0 until minOf(source.length(), 512)) {
-                val value = NotificationInteractionSchema.parse(source.optJSONObject(index)?.toString())
-                if (value?.opt("dismiss") == true) valid.put(value)
-            }
-            valid
-        } catch (_: Exception) { JSONArray() }
-    }
     private fun preferences(context: Context) = context.getSharedPreferences("notification_interactions", Context.MODE_PRIVATE)
 
     fun attach(source: Context, engine: FlutterEngine) {
@@ -96,6 +87,10 @@ object ChatNotifications {
             })
         }
         if (channel != null) return
+        // Storage is parsed (and SharedPreferences loaded) here, not on first render.
+        val warmHandles = handles(context)
+        val warmDismissals = dismissals(context)
+        handleWriter.execute { warmHandles.warm(); warmDismissals.warm() }
         channel = MethodChannel(engine.dartExecutor.binaryMessenger, channelName).apply {
             setMethodCallHandler { call, result ->
                 try {
@@ -103,20 +98,12 @@ object ChatNotifications {
                         "initialize" -> {
                             createChannels(context)
                             ready = true
-                            val queue = pendingDismissals(context)
-                            val deliveries = (0 until queue.length()).map { asMap(queue.getJSONObject(it)) } + pendingActions.map { asMap(it) }
+                            val deliveries = dismissals(context).pending().map { asMap(it) } + pendingActions.map { asMap(it) }
                             pendingActions.clear()
                             result.success(deliveries)
                         }
                         "acknowledge" -> {
-                            val prefs = preferences(context)
-                            val queue = pendingDismissals(context)
-                            val remaining = JSONArray()
-                            for (index in 0 until queue.length()) {
-                                val entry = queue.getJSONObject(index)
-                                if (entry.optString("interaction_id") != call.arguments) remaining.put(entry)
-                            }
-                            prefs.edit().putString("pending", remaining.toString()).commit()
+                            dismissals(context).acknowledge(call.arguments)
                             result.success(null)
                         }
                         "finishDirectAction" -> {
@@ -166,10 +153,7 @@ object ChatNotifications {
         // become a deferred grant replayed on some later launch.
         if (value.optBoolean("dismiss")) {
             value.put("interaction_id", java.util.UUID.randomUUID().toString())
-            val prefs = preferences(context)
-            val queue = pendingDismissals(context)
-            if (queue.length() < 512) queue.put(value)
-            prefs.edit().putString("pending", queue.toString()).commit()
+            dismissals(context).add(value)
         }
         if (ready && channel != null) {
             channel!!.invokeMethod("interaction", asMap(value), object : MethodChannel.Result {
@@ -199,9 +183,13 @@ object ChatNotifications {
         }
         interact(context, value)
     }
-    fun dismiss(context: Context, intent: Intent) {
-        val value = consumeIntent(context, intent, NotificationHandleStore.dismissPurpose) ?: return
+    /** [durable] runs once the dismissal is stored, so a receiver can keep its process alive until then. */
+    fun dismiss(context: Context, intent: Intent, durable: () -> Unit = {}) {
+        val value = consumeIntent(context, intent, NotificationHandleStore.dismissPurpose)
+        if (value == null) { durable(); return }
         interact(context, value)
+        // The writer is one FIFO thread: this task runs after the dismissal's write.
+        handleWriter.execute { durable() }
     }
     fun hasLiveEngine() = ready && channel != null && MonitoringRuntime.engine != null
 
@@ -329,7 +317,9 @@ object ChatNotifications {
 
 class NotificationDismissReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        ChatNotifications.dismiss(context, intent)
+        // The dismissal is written on a background thread; hold the process until it lands.
+        val pending = goAsync()
+        ChatNotifications.dismiss(context, intent) { pending.finish() }
     }
 }
 

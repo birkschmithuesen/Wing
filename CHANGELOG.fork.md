@@ -13,6 +13,26 @@ the README feature list current for every future change.
 
 ## 2026-12-13
 
+### ANR fix hardening: pending dismissals off the main thread, mutants killed
+- **What:** The pending-dismissal queue (`PendingDismissalQueue`) is parsed once,
+  kept in memory and written on the same background writer as the handle store;
+  `NotificationDismissReceiver` holds its process with `goAsync()` until the
+  write landed. `NotificationHandleStore.warm()` and the queue's `warm()` parse
+  storage on the writer thread from `attach()`, so the first render does not.
+  The store/queue wiring moved into `notificationHandleStore()` /
+  `pendingDismissalQueue()` behind a `StringPreferences` seam. Eleven new JVM
+  tests in `NotificationInteractionSecurityTest` kill six surviving mutants
+  (deferred `consume`, retry after a failed flush, `writeLock` in `consume`,
+  legacy read limit and bound, writer wiring). Docs: handle persistence is
+  deferred, so a tap right after a restart can miss an unwritten handle.
+- **Why:** The first fix still ran `commit()` and a full JSON parse for pending
+  dismissals on the main thread (`interact()`, `acknowledge`, `initialize`), and
+  its tests did not pin the behaviour that matters.
+- **Remaining by design:** `consume()` still commits inline: a handle must be
+  durably deleted before its action is delivered.
+- **Merge commit:** pending (branch `wt/t_63bc7a27`)
+- **Card:** t_63bc7a27
+
 ### No ANR on screen lock from the notification handle store
 - **What:** `NotificationHandleStore` (notification tap/action tokens) keeps its
   handles in memory after one parse, prunes expired ones on every access and is

@@ -196,6 +196,9 @@ internal class NotificationHandleStore(
         written
     }
 
+    /** Parses storage now so the first render does not; call from the writer thread. */
+    @Synchronized fun warm() { entries() }
+
     @Synchronized fun issue(notification: Int, purpose: String, value: JSONObject): String? {
         if (purpose !in setOf(actionPurpose, mainPurpose, dismissPurpose, navigationPurpose) || NotificationInteractionSchema.parse(value.toString()) == null) return null
         if (purpose == navigationPurpose && value.optString("choice").isNotEmpty()) return null
@@ -276,6 +279,110 @@ internal class NotificationHandleStore(
                 else -> null
             }
         })
+}
+
+/** The slice of SharedPreferences the notification stores need; a seam for JVM tests. */
+internal interface StringPreferences {
+    fun getString(key: String): String?
+    /** Synchronous and durable (`commit()`), so it must only run on a writer thread. */
+    fun commitString(key: String, value: String): Boolean
+}
+
+/** Handle persistence runs on [writer]; callers never serialise or commit on their own thread. */
+internal fun notificationHandleStore(prefs: StringPreferences, writer: java.util.concurrent.Executor) =
+    NotificationHandleStore(
+        read = { prefs.getString("handles") },
+        write = { prefs.commitString("handles", it) },
+        background = { flush -> writer.execute { flush() } },
+    )
+
+/** Pending-dismissal persistence runs on [writer], same as the handle store. */
+internal fun pendingDismissalQueue(prefs: StringPreferences, writer: java.util.concurrent.Executor) =
+    PendingDismissalQueue(
+        read = { prefs.getString("pending") },
+        write = { prefs.commitString("pending", it) },
+        background = { flush -> writer.execute { flush() } },
+    )
+
+/**
+ * Dismissals that must reach Dart even across process death. The queue is parsed
+ * once and kept in memory; every change replaces the whole list and the newest
+ * state is flushed to storage in order, so an acknowledge can never be undone by
+ * an older queued write.
+ */
+internal class PendingDismissalQueue(
+    private val read: () -> String?,
+    private val write: (String) -> Boolean,
+    // Runs deferred persistence off the caller's thread. Null persists inline.
+    private val background: ((() -> Unit) -> Unit)? = null,
+) {
+    private companion object {
+        const val maxEntries = 512
+        const val maxStoredChars = NotificationInteractionSchema.maxChars * maxEntries
+    }
+
+    private val writeLock = Any()
+    private var cache: List<JSONObject>? = null
+    private var revision = 0L
+    private var persistedRevision = 0L
+
+    private fun load(): List<JSONObject> = try {
+        val raw = read() ?: "[]"
+        if (raw.length > maxStoredChars) emptyList() else {
+            val source = JSONArray(raw)
+            (0 until minOf(source.length(), maxEntries)).mapNotNull { index ->
+                NotificationInteractionSchema.parse(source.optJSONObject(index)?.toString())
+                    ?.takeIf { it.opt("dismiss") == true }
+            }
+        }
+    } catch (_: Exception) { emptyList() }
+
+    private fun current(): List<JSONObject> = cache ?: load().also { cache = it }
+
+    /** Parses storage now so the first caller does not; call from the writer thread. */
+    @Synchronized fun warm() { current() }
+
+    @Synchronized fun pending(): List<JSONObject> = current().map { JSONObject(it.toString()) }
+
+    /** Adds [value] unless the queue is full; the write lands on the writer thread. */
+    @Synchronized fun add(value: JSONObject): Boolean {
+        val entries = current()
+        if (entries.size >= maxEntries) return false
+        return persist(entries + JSONObject(value.toString()))
+    }
+
+    @Synchronized fun acknowledge(interactionId: Any?): Boolean {
+        val entries = current()
+        val remaining = entries.filter { it.optString("interaction_id") != interactionId }
+        return remaining.size == entries.size || persist(remaining)
+    }
+
+    // Caller holds this.
+    private fun persist(entries: List<JSONObject>): Boolean {
+        val schedule = background
+        if (schedule == null) {
+            if (!write(JSONArray(entries).toString())) return false
+            cache = entries
+            revision++
+            persistedRevision = revision
+            return true
+        }
+        cache = entries
+        revision++
+        schedule { flush() }
+        return true
+    }
+
+    /** Writes the newest state once; queued duplicates become no-ops. */
+    fun flush(): Boolean = synchronized(writeLock) {
+        val (target, snapshot) = synchronized(this) {
+            if (persistedRevision == revision) return true
+            revision to cache.orEmpty()
+        }
+        val written = write(JSONArray(snapshot).toString())
+        if (written) synchronized(this) { persistedRevision = maxOf(persistedRevision, target) }
+        written
+    }
 }
 
 /** External shares must carry a read grant and resolve to a different app's provider. */
