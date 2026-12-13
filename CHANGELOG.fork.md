@@ -11,6 +11,54 @@ commit between that base and `origin/voice-offline` to date, newest first.
 See [AGENTS.md](AGENTS.md#fork-changelog) for the rule that keeps this file and
 the README feature list current for every future change.
 
+## 2026-12-13
+
+### Notification ANR fix: call-site wiring and flush retry pinned by tests
+- **What:** `ChatNotifications.handles()/dismissals()` now build their stores only
+  through `productionNotificationStores` (wrapping `deferredHandleStore`/
+  `deferredDismissalQueue`), which takes a small `NotificationPrefs` interface
+  (fake-able on the JVM). New tests assert that no
+  `commit()` runs on the calling thread (m14a/q14a), that a failed dismissal
+  flush is retried by the next `flush()` (q1), and that the oversize guard in
+  the dismissal queue load rejects a blob the parser would accept (q7).
+- **Why:** Mutation review found three surviving mutants of the ANR fix: the
+  call sites could silently go back to synchronous `commit()` on the main thread,
+  and a failed dismissal write could be marked persisted. Behaviour is unchanged.
+- **Merge commit:** the `--no-ff` merge of card t_649fbcf9 into `voice-offline` (branch `wt/t_e9f1f5bb`)
+- **Card:** t_e9f1f5bb
+
+### Pending notification dismissals off the main thread, handle-store fix pinned by tests
+- **What:** The queue of swiped-away notification dismissals waiting for Dart
+  (`PendingDismissalQueue`) is parsed once, kept in memory and persisted on the
+  same background writer as the handle store; the dismiss broadcast stays open
+  (`goAsync`) until the write lands. The store wiring moved into
+  `deferredHandleStore`/`deferredDismissalQueue`, and new JVM tests kill six
+  surviving mutants of the t_d56845fb fix (durable consume, flush retry, write
+  lock, legacy 4 MiB read and trim, writer wiring). See FCP-5.
+- **Why:** The ANR fix left `interact()`, the `acknowledge` and the
+  `initialize` handlers parsing and `commit()`-ing the dismissal queue on the
+  main thread, and nothing failed if the background writer was unwired.
+- **Merge commit:** the `--no-ff` merge of card t_649fbcf9 into `voice-offline` (branch `wt/t_63bc7a27`)
+- **Card:** t_63bc7a27
+
+### No ANR on screen lock from the notification handle store
+- **What:** `NotificationHandleStore` (notification tap/action tokens) keeps its
+  handles in memory after one parse, prunes expired ones on every access and is
+  capped at 512 KiB (was 4 MiB). Issuing, replacing and invalidating handles
+  persists on a background thread; consuming a handle still writes durably
+  before the action is delivered. See FCP-5 in `FORK_CORE_PATCHES.md`.
+- **Why:** On screen lock Android re-renders every shown notification on the
+  main thread (`onConfigurationChanged` -> `show`). Each render ran 3-5 store
+  operations, each re-parsing and schema-checking the whole handle JSON (up to
+  4 MiB), serialising it again and `commit()`-ing it to disk. This blocked input
+  dispatch past 5 s (`Waited 5000ms for FocusEvent(hasFocus=false)`), so Android
+  killed the process and with it the hands-free conversation microphone.
+- **Upstream-owned files:** `ChatNotifications.kt` and
+  `NotificationInteractionSecurity.kt` are upstream-owned -> Birk gave the go
+  2026-12-13 ('nur falls sie das Mikro abschaltet' - it does).
+- **Merge commit:** the `--no-ff` merge of card t_649fbcf9 into `voice-offline` (branch `wing/t_d56845fb-wing-anr-on-screen-lock-kills-the-proces`)
+- **Card:** t_d56845fb
+
 ## 2026-12-12
 
 ### Conversation loop no longer dies silently (idle backstop, loop-end reasons, cues)

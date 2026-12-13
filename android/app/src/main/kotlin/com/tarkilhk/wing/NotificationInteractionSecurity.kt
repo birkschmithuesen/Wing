@@ -108,6 +108,8 @@ internal class NotificationHandleStore(
     private val read: () -> String?,
     private val write: (String) -> Boolean,
     private val now: () -> Long = System::currentTimeMillis,
+    // Runs deferred persistence off the caller's thread. Null persists inline.
+    private val background: ((() -> Unit) -> Unit)? = null,
 ) {
     companion object {
         const val actionPurpose = "action"
@@ -115,15 +117,29 @@ internal class NotificationHandleStore(
         const val navigationPurpose = "navigation"
         const val dismissPurpose = "dismiss"
         private const val maxHandles = 512
-        private const val maxStoredChars = 4 * 1024 * 1024
+        private const val maxStoredChars = 512 * 1024
+        // Stores written before the tighter bound are still read once, then trimmed.
+        private const val legacyStoredChars = 4 * 1024 * 1024
         private val tokenPattern = Regex("[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}")
     }
 
-    private fun entries(): MutableList<JSONObject> = try {
+    // Cached JSON is never mutated; changes replace entries so snapshots stay immutable.
+    private class Entry(val json: JSONObject) {
+        val chars = json.toString().length + 1
+        fun value(): JSONObject = json.getJSONObject("value")
+    }
+
+    // Lock order: writeLock, then this. Notification rendering only takes this.
+    private val writeLock = Any()
+    private var cache: List<Entry>? = null
+    private var revision = 0L
+    private var persistedRevision = 0L
+
+    private fun load(): List<Entry> = try {
         val raw = read()
-        if (raw == null || raw.length > maxStoredChars) mutableListOf() else {
+        if (raw == null || raw.length > legacyStoredChars) emptyList() else {
             val array = JSONArray(raw)
-            if (array.length() > maxHandles) mutableListOf() else (0 until array.length()).mapNotNull { index ->
+            if (array.length() > maxHandles) emptyList() else bound((0 until array.length()).mapNotNull { index ->
                 val entry = array.optJSONObject(index) ?: return@mapNotNull null
                 val expires = entry.opt("expires")
                 if (expires !is Long && expires !is Int) return@mapNotNull null
@@ -131,94 +147,218 @@ internal class NotificationHandleStore(
                 if (!tokenPattern.matches(entry.optString("token")) ||
                     entry.opt("purpose") !in setOf(actionPurpose, mainPurpose, dismissPurpose, navigationPurpose) ||
                     entry.opt("notification") !is Int || entry.getLong("expires") <= now() ||
-                    NotificationInteractionSchema.parse(value.toString()) == null) null else entry
-            }.toMutableList()
+                    NotificationInteractionSchema.parse(value.toString()) == null) null else Entry(entry)
+            }.toMutableList())
         }
-    } catch (_: Exception) { mutableListOf() }
+    } catch (_: Exception) { emptyList() }
+
+    /** Storage is parsed once per process; expired handles are pruned on every access. */
+    private fun entries(): MutableList<Entry> {
+        val time = now()
+        return (cache ?: load().also { cache = it }).filterTo(mutableListOf<Entry>()) { it.json.getLong("expires") > time }
+    }
+
+    private fun bound(entries: MutableList<Entry>): MutableList<Entry> {
+        while (entries.size > maxHandles) entries.removeAt(0)
+        var total = entries.sumOf { it.chars } + 1
+        while (total > maxStoredChars && entries.size > 1) total -= entries.removeAt(0).chars
+        return entries
+    }
+
+    private fun serialise(entries: List<Entry>): String = JSONArray(entries.map { it.json }).toString()
+
+    // Caller holds this. Deferred mode answers before the disk write lands.
+    private fun persist(entries: List<Entry>): Boolean {
+        val schedule = background ?: return persistNow(entries)
+        cache = entries
+        revision++
+        schedule { flush() }
+        return true
+    }
+
+    // Caller holds this. Failed writes leave the cached state untouched.
+    private fun persistNow(entries: List<Entry>): Boolean {
+        if (!write(serialise(entries))) return false
+        cache = entries
+        revision++
+        persistedRevision = revision
+        return true
+    }
+
+    /** Writes the newest cached state once; queued duplicates become no-ops. */
+    fun flush(): Boolean = synchronized(writeLock) {
+        val (target, snapshot) = synchronized(this) {
+            if (persistedRevision == revision) return true
+            revision to cache.orEmpty()
+        }
+        val written = write(serialise(snapshot))
+        if (written) synchronized(this) { persistedRevision = maxOf(persistedRevision, target) }
+        written
+    }
 
     @Synchronized fun issue(notification: Int, purpose: String, value: JSONObject): String? {
         if (purpose !in setOf(actionPurpose, mainPurpose, dismissPurpose, navigationPurpose) || NotificationInteractionSchema.parse(value.toString()) == null) return null
         if (purpose == navigationPurpose && value.optString("choice").isNotEmpty()) return null
         val entries = entries()
         if (purpose == navigationPurpose) {
-            val existing = entries.firstOrNull {
-                it.optString("purpose") == navigationPurpose && it.optInt("notification") == notification &&
-                    it.getJSONObject("value").optString("chat") == value.optString("chat")
+            val index = entries.indexOfFirst {
+                it.json.optString("purpose") == navigationPurpose && it.json.optInt("notification") == notification &&
+                    it.value().optString("chat") == value.optString("chat")
             }
-            if (existing != null) {
-                existing.put("value", JSONObject(value.toString()))
-                val raw = JSONArray(entries).toString()
-                return if (raw.length <= maxStoredChars && write(raw)) existing.getString("token") else null
+            if (index >= 0) {
+                val existing = JSONObject(entries[index].json.toString()).put("value", JSONObject(value.toString()))
+                entries[index] = Entry(existing)
+                return if (persist(bound(entries))) existing.getString("token") else null
             }
         }
-        while (entries.size >= maxHandles) entries.removeAt(0)
         val token = UUID.randomUUID().toString()
         val ttl = if (purpose == mainPurpose) 5 * 60 * 1000L else 7 * 24 * 60 * 60 * 1000L
-        entries.add(JSONObject().put("token", token).put("purpose", purpose).put("notification", notification)
+        entries.add(Entry(JSONObject().put("token", token).put("purpose", purpose).put("notification", notification)
             .put("expires", if (purpose == navigationPurpose) Long.MAX_VALUE else now() + ttl)
-            .put("value", JSONObject(value.toString())))
-        var raw = JSONArray(entries).toString()
-        while (raw.length > maxStoredChars && entries.size > 1) {
-            entries.removeAt(0)
-            raw = JSONArray(entries).toString()
-        }
-        return if (raw.length <= maxStoredChars && write(raw)) token else null
+            .put("value", JSONObject(value.toString()))))
+        return if (persist(bound(entries))) token else null
     }
 
-    @Synchronized fun consume(token: String?, purpose: String): JSONObject? {
+    fun consume(token: String?, purpose: String): JSONObject? {
         if (token == null || token.length != 36 || !tokenPattern.matches(token)) return null
-        val entries = entries()
-        val index = entries.indexOfFirst { it.optString("token") == token && it.optString("purpose") == purpose }
-        if (index < 0) return null
-        val entry = entries.removeAt(index)
-        // Never deliver an action unless its deletion is durably acknowledged.
-        return if (write(JSONArray(entries).toString())) entry.getJSONObject("value") else null
+        return synchronized(writeLock) {
+            synchronized(this) {
+                val entries = entries()
+                val index = entries.indexOfFirst { it.json.optString("token") == token && it.json.optString("purpose") == purpose }
+                if (index < 0) return null
+                val entry = entries.removeAt(index)
+                // Never deliver an action unless its deletion is durably acknowledged.
+                if (persistNow(entries)) JSONObject(entry.value().toString()) else null
+            }
+        }
     }
 
     @Synchronized fun readNavigation(token: String?): JSONObject? {
         if (token == null || token.length != 36 || !tokenPattern.matches(token)) return null
         return entries().firstOrNull {
-            it.optString("token") == token && it.optString("purpose") == navigationPurpose &&
-                it.getJSONObject("value").optString("choice").isEmpty()
-        }?.getJSONObject("value")
+            it.json.optString("token") == token && it.json.optString("purpose") == navigationPurpose &&
+                it.value().optString("choice").isEmpty()
+        }?.let { JSONObject(it.value().toString()) }
     }
 
     // Android can capture a PendingIntent before replacement, then start its
     // activity after replacement. Navigation carries no decision authority and
     // must survive both sides of that handoff. Tokens stay bounded/single-use.
-    private fun navigation(entry: JSONObject): Boolean =
-        entry.optString("purpose") in setOf(actionPurpose, mainPurpose) &&
-            entry.getJSONObject("value").optString("choice").isEmpty()
+    private fun navigation(entry: Entry): Boolean =
+        entry.json.optString("purpose") in setOf(actionPurpose, mainPurpose) &&
+            entry.value().optString("choice").isEmpty()
 
-    private fun retainNavigation(entry: JSONObject): JSONObject {
-        if (navigation(entry) && entry.optString("purpose") == actionPurpose) {
-            entry.put("expires", minOf(entry.getLong("expires"), now() + 5 * 60 * 1000L))
-        }
-        return entry
+    private fun retainNavigation(entry: Entry): Entry {
+        if (!navigation(entry) || entry.json.optString("purpose") != actionPurpose) return entry
+        val expires = minOf(entry.json.getLong("expires"), now() + 5 * 60 * 1000L)
+        if (expires == entry.json.getLong("expires")) return entry
+        return Entry(JSONObject(entry.json.toString()).put("expires", expires))
     }
 
     @Synchronized fun invalidate(notification: Int): Boolean =
-        write(JSONArray(entries().mapNotNull { entry ->
+        persist(entries().mapNotNull { entry ->
             when {
-                entry.optInt("notification") != notification || entry.optString("purpose") == navigationPurpose -> entry
+                entry.json.optInt("notification") != notification || entry.json.optString("purpose") == navigationPurpose -> entry
                 navigation(entry) -> retainNavigation(entry)
                 else -> null
             }
-        }).toString())
+        })
 
     @Synchronized fun replace(notification: Int, payload: String?, revision: String?): Boolean =
-        write(JSONArray(entries().mapNotNull { entry ->
+        persist(entries().mapNotNull { entry ->
             when {
-                entry.optInt("notification") != notification || entry.optString("purpose") == navigationPurpose -> entry
+                entry.json.optInt("notification") != notification || entry.json.optString("purpose") == navigationPurpose -> entry
                 navigation(entry) -> retainNavigation(entry)
                 // Locked approval review still requires the exact revision.
-                entry.optString("purpose") == mainPurpose &&
-                    entry.getJSONObject("value").optString("payload") == payload &&
-                    entry.getJSONObject("value").optString("revision") == revision -> entry
+                entry.json.optString("purpose") == mainPurpose &&
+                    entry.value().optString("payload") == payload &&
+                    entry.value().optString("revision") == revision -> entry
                 else -> null
             }
-        }).toString())
+        })
 }
+
+/** Dismissals waiting for Dart. Parsed once per process; every change persists
+ * the newest list through [background], so receivers never serialise or commit inline.
+ */
+internal class PendingDismissalQueue(
+    private val read: () -> String?,
+    private val write: (String) -> Boolean,
+    private val background: (() -> Unit) -> Unit,
+) {
+    private companion object { const val maxEntries = 512 }
+
+    // Lock order: writeLock, then this. Cached objects are never mutated.
+    private val writeLock = Any()
+    private var cache: List<JSONObject>? = null
+    private var revision = 0L
+    private var persistedRevision = 0L
+
+    private fun load(): List<JSONObject> = try {
+        val raw = read() ?: "[]"
+        if (raw.length > NotificationInteractionSchema.maxChars * maxEntries) emptyList() else {
+            val source = JSONArray(raw)
+            (0 until minOf(source.length(), maxEntries)).mapNotNull { index ->
+                NotificationInteractionSchema.parse(source.optJSONObject(index)?.toString())
+                    ?.takeIf { it.opt("dismiss") == true }
+            }
+        }
+    } catch (_: Exception) { emptyList() }
+
+    private fun current(): List<JSONObject> = cache ?: load().also { cache = it }
+
+    // Caller holds this. The single writer applies changes in submission order.
+    private fun update(entries: List<JSONObject>) {
+        cache = entries
+        revision++
+        background { flush() }
+    }
+
+    @Synchronized fun all(): List<JSONObject> = current().map { JSONObject(it.toString()) }
+
+    @Synchronized fun add(value: JSONObject) {
+        val entries = current()
+        if (entries.size < maxEntries) update(entries + JSONObject(value.toString()))
+    }
+
+    @Synchronized fun acknowledge(interactionId: Any?) =
+        update(current().filter { it.optString("interaction_id") != interactionId })
+
+    /** Writes the newest list once; queued duplicates become no-ops. */
+    fun flush(): Boolean = synchronized(writeLock) {
+        val (target, snapshot) = synchronized(this) {
+            if (persistedRevision == revision) return true
+            revision to cache.orEmpty()
+        }
+        val written = write(JSONArray(snapshot).toString())
+        if (written) synchronized(this) { persistedRevision = maxOf(persistedRevision, target) }
+        written
+    }
+}
+
+/** The slice of SharedPreferences the notification stores need; fake-able in JVM tests. */
+internal interface NotificationPrefs {
+    fun getString(key: String): String?
+    /** Synchronous commit; callers must only invoke it from the writer thread. */
+    fun commitString(key: String, value: String): Boolean
+}
+
+internal class NotificationStores(val handles: NotificationHandleStore, val dismissals: PendingDismissalQueue)
+
+// Production wiring (the only construction path used by ChatNotifications): rendering,
+// receivers and method-channel handlers run on the main thread, so every deferred write
+// goes to [writer] (a single thread, in order).
+internal fun productionNotificationStores(prefs: NotificationPrefs, writer: java.util.concurrent.Executor) =
+    NotificationStores(deferredHandleStore(prefs, writer), deferredDismissalQueue(prefs, writer))
+
+internal fun deferredHandleStore(prefs: NotificationPrefs, writer: java.util.concurrent.Executor) =
+    NotificationHandleStore({ prefs.getString("handles") }, { prefs.commitString("handles", it) },
+        background = { flush -> writer.execute { flush() } })
+
+internal fun deferredDismissalQueue(prefs: NotificationPrefs, writer: java.util.concurrent.Executor) =
+    PendingDismissalQueue({ prefs.getString("pending") }, { prefs.commitString("pending", it) }) { flush ->
+        writer.execute { flush() }
+    }
 
 /** External shares must carry a read grant and resolve to a different app's provider. */
 internal object ExternalShareUriPolicy {
