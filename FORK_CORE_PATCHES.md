@@ -93,6 +93,10 @@ behind a slow `session.resume` (7-14 s under load). Logic in fork modules; marke
   JSON serialisation and `commit()` leave the main thread. `consume` still
   writes synchronously before delivery, under a write lock that keeps a queued
   stale write from restoring a consumed token.
+  t_63bc7a27: the pending-dismissal queue (`PendingDismissalQueue`) follows the
+  same pattern on the same writer; `NotificationDismissReceiver` holds the
+  broadcast via `goAsync()` until the write lands. Wiring lives in
+  `deferredHandleStore`/`deferredDismissalQueue`.
 - **Go:** Birk, 2026-12-13 ("nur falls sie das Mikro abschaltet" - the ANR kills
   the process and with it the conversation microphone).
 - **Upstream issue:** pending (not posted)

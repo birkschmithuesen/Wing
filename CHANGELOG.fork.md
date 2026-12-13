@@ -13,6 +13,20 @@ the README feature list current for every future change.
 
 ## 2026-12-13
 
+### Pending notification dismissals off the main thread, handle-store fix pinned by tests
+- **What:** The queue of swiped-away notification dismissals waiting for Dart
+  (`PendingDismissalQueue`) is parsed once, kept in memory and persisted on the
+  same background writer as the handle store; the dismiss broadcast stays open
+  (`goAsync`) until the write lands. The store wiring moved into
+  `deferredHandleStore`/`deferredDismissalQueue`, and new JVM tests kill six
+  surviving mutants of the t_d56845fb fix (durable consume, flush retry, write
+  lock, legacy 4 MiB read and trim, writer wiring). See FCP-5.
+- **Why:** The ANR fix left `interact()`, the `acknowledge` and the
+  `initialize` handlers parsing and `commit()`-ing the dismissal queue on the
+  main thread, and nothing failed if the background writer was unwired.
+- **Merge commit:** pending (branch `wt/t_63bc7a27`)
+- **Card:** t_63bc7a27
+
 ### No ANR on screen lock from the notification handle store
 - **What:** `NotificationHandleStore` (notification tap/action tokens) keeps its
   handles in memory after one parse, prunes expired ones on every access and is
