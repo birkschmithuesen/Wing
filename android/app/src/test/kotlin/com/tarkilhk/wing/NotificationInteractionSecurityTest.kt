@@ -525,6 +525,18 @@ class NotificationInteractionSecurityTest {
         } finally { writer.executor.shutdownNow() }
     }
 
+    // m14a/q14a at the call site: ChatNotifications must not construct the stores itself.
+    @Test fun chatNotificationsBuildsStoresOnlyThroughTheProductionSeam() {
+        val source = java.io.File("src/main/kotlin/com/tarkilhk/wing/ChatNotifications.kt")
+        assertTrue("run from the android/app module dir", source.isFile)
+        val text = source.readText()
+        assertTrue(text.contains("productionNotificationStores("))
+        assertFalse("direct store construction bypasses the deferred writer", text.contains("NotificationHandleStore("))
+        assertFalse("direct queue construction bypasses the deferred writer", text.contains("PendingDismissalQueue("))
+        assertFalse(text.contains("deferredHandleStore("))
+        assertFalse(text.contains("deferredDismissalQueue("))
+    }
+
     @Test fun failedDismissalFlushIsRetriedByTheNextFlush() {
         var persisted: String? = null
         var allowWrite = false
