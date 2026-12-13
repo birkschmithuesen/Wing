@@ -1,13 +1,54 @@
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:wing/core/controllers/voice_input_controller.dart';
+import 'package:wing/core/controllers/voice_output_controller.dart';
+import 'package:wing/core/models/profile_session_key.dart';
+import 'package:wing/core/services/profile_workspace_controller.dart';
+import 'package:wing/voice_offline/chat_voice_view.dart';
+import 'package:wing/voice_offline/turn_listener.dart';
 import 'package:wing/voice_offline/voice_offline_prefs.dart';
+import 'package:wing/voice_offline/workspace_voice_driver.dart';
 
 import '../support/headphone_route_fixture.dart';
 import '../support/voice_workspace_fixture.dart';
 
+/// The workspace members the read-aloud path reads; everything else is unused.
+class _Host implements WorkspaceVoiceHost {
+  _Host(this.controller, this.voiceInput, this.voiceOutput);
+
+  @override
+  final ProfileWorkspaceController controller;
+  @override
+  final VoiceInputController voiceInput;
+  @override
+  final VoiceOutputController voiceOutput;
+  @override
+  bool get mounted => true;
+  @override
+  ProfileChat? get currentChat => controller.current?.chat;
+  @override
+  bool get liveVoiceActive => false;
+  @override
+  bool get routeIsCurrent => true;
+  @override
+  bool get onChatsDestination => true;
+  @override
+  bool get appIsActive => true;
+  @override
+  bool get hasChatFocus => true;
+  @override
+  set voiceOwner(ProfileSessionKey? key) {}
+  @override
+  Future<void> run(Future<void> Function() action) => action();
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
 /// Card t_2148d2e5: a "ready" cue once read-aloud ends and the mic is live
 /// (items 4), and a distinct "ended" tone when the loop ends on its own (3).
+/// Card t_32fb73c7: the idle keep-alive and the ready-cue guard are pinned
+/// through WorkspaceVoiceDriver, not only through BackgroundVoice.
 void main() {
   late VoiceWorkspaceHarness h;
   setUp(() async {
@@ -42,14 +83,12 @@ void main() {
     expect(h.device.cueCalls, ['ready']);
   });
 
-  testWidgets('no ready cue when the user barged in and the round is already '
-      'transcribing', (tester) async {
-    // Targets m7 (`if (bargeIn.listener.phase == ListenPhase.listening)` ->
-    // `if (true)` in the read-aloud settle callback). Caveat: a barge-in
-    // stops the read-aloud, so its settle callback takes the unfinished
-    // branch and never reaches the guard; I found no workspace flow that
-    // ends read-aloud normally while the round is transcribing, so this
-    // test pins the observable behaviour but may not discriminate m7.
+  testWidgets('no ready cue when the user barged in over read-aloud', (
+    tester,
+  ) async {
+    // A barge-in stops the read-aloud, so its settle callback takes the
+    // unfinished branch and never plays the ready cue. The phase guard
+    // itself (m7) is pinned in the 'ready-cue guard' group below.
     await readAloudWithOpenRound(tester, finish: false);
     h.device.vadTranscript = 'Interrupting you';
     await h.windows(tester, 0.95, 40);
@@ -57,8 +96,6 @@ void main() {
     await h.settle(tester);
     await h.windows(tester, 0.1, 60);
     expect(h.device.cueCalls, isNot(contains('ready')));
-    await tester.tap(find.text('Stop listening'));
-    await h.settle(tester);
   });
 
   testWidgets('no ready cue with cues off or the conversation cue off', (
@@ -114,5 +151,195 @@ void main() {
     h.background.stop('idleTimeout');
     await h.settle(tester);
     expect(h.device.cueCalls, isEmpty);
+  });
+
+  group('keep-alive heartbeat', () {
+    testWidgets('a running agent turn keeps the native backstop alive', (
+      tester,
+    ) async {
+      // Kills m4 (driver `_conversationAlive`: the `_conversationKey == null`
+      // guard replaced by an unconditional `return false`): no listen round,
+      // no dictation, no read-aloud; only the in-flight agent turn is alive.
+      await h.listenTurn(false);
+      await h.vadConversationTurn(tester);
+      await h.settle(tester);
+      expect(h.background.holds, contains(true), reason: 'the hold is held');
+      final before = h.background.touches;
+      await tester.pump(const Duration(minutes: 3));
+      await h.settle(tester);
+      expect(h.background.touches, greaterThan(before));
+    });
+
+    testWidgets('a reply still awaited on an idle chat keeps the backstop '
+        'alive', (tester) async {
+      // Kills m6 (`return awaitingReply ||` -> `return false ||`). The turn
+      // completes without text, so no reply is offered: `awaitingReply` stays
+      // set while the chat is idle and nothing else counts as activity.
+      await h.listenTurn(false);
+      await h.vadConversationTurn(tester);
+      await h.completeReply(tester, '');
+      expect(
+        h.controller.current!.chat!.voiceBusy,
+        isFalse,
+        reason: 'only awaitingReply may keep the loop alive',
+      );
+      expect(h.background.holds.last, isTrue, reason: 'the loop still runs');
+      final before = h.background.touches;
+      await tester.pump(const Duration(minutes: 3));
+      await h.settle(tester);
+      expect(h.background.touches, greaterThan(before));
+    });
+
+    testWidgets('an ended conversation sends no keep-alive', (tester) async {
+      // The other side of m4's guard: once the loop ended nothing may push
+      // the idle deadline out again.
+      await h.listenTurn(false);
+      await h.vadConversationTurn(tester);
+      await h.conversationMode(false);
+      await h.completeReply(tester, 'Done.');
+      await h.settle(tester);
+      final before = h.background.touches;
+      await tester.pump(const Duration(minutes: 3));
+      await h.settle(tester);
+      expect(h.background.touches, before);
+    });
+  });
+
+  group('keep-alive activity edges', () {
+    testWidgets('a silent listen-round restart touches', (tester) async {
+      // Kills m5 (`background.touch()` removed from `_bargeInChanged`). A
+      // round that restarts on pure silence never changes
+      // `bargeIn.listening`, so only the unconditional touch reports it.
+      await h.vadConversationTurn(tester);
+      await h.settle(tester);
+      final starts = h.vadStarts();
+      final before = h.background.touches;
+      // More windows than the listen round's no-speech timeout (maxDuration,
+      // 600 s at 32 ms per window), with nothing above the speech threshold.
+      await h.windows(tester, 0.05, 20000);
+      expect(h.vadStarts(), greaterThan(starts), reason: 'the round restarted');
+      expect(h.background.touches, greaterThan(before));
+    });
+
+    testWidgets('a dictation edge touches', (tester) async {
+      // Kills m9 (`background.touch()` removed from `_voiceInputChanged`).
+      // Cancel recording is an active -> idle edge with no listen round
+      // involved (listen turn off).
+      await h.listenTurn(false);
+      await h.vadRoute();
+      await h.conversationMode(true);
+      await h.show(tester);
+      await tester.tap(find.byTooltip('Dictate message'));
+      await h.settle(tester);
+      final before = h.background.touches;
+      await tester.tap(find.byTooltip('Cancel recording'));
+      await h.settle(tester);
+      expect(h.background.touches, greaterThan(before));
+    });
+
+    testWidgets('read-aloud start touches', (tester) async {
+      // Kills m10 (start): the `background.touch()` right before the reply is
+      // queued for speech. No headphones and no listen turn, so no round or
+      // dictation edge can touch instead.
+      await h.listenTurn(false);
+      h.device.playbackDelay = Completer<void>();
+      await h.vadConversationTurn(tester);
+      await h.settle(tester);
+      final before = h.background.touches;
+      await h.completeReply(tester, 'Short reply.');
+      expect(h.device.spoken, 'Short reply.', reason: 'read-aloud is running');
+      expect(h.background.touches, greaterThan(before));
+      h.device.playbackDelay!.complete();
+      await h.settle(tester);
+    });
+
+    testWidgets('read-aloud end touches', (tester) async {
+      // Kills m10 (end): the `background.touch()` at the top of the speech
+      // settle callback. With an open barge-in round the callback returns
+      // without reopening a dictation, so nothing else touches in this window.
+      await readAloudWithOpenRound(tester, finish: false);
+      await h.settle(tester);
+      final before = h.background.touches;
+      h.device.playbackDelay!.complete();
+      await h.settle(tester);
+      expect(h.background.touches, greaterThan(before));
+    });
+  });
+
+  group('ready-cue guard through the driver', () {
+    // A barge-in always stops read-aloud first (`_voiceOutput.stop()` drops
+    // the playback id synchronously), so no workspace flow ends read-aloud
+    // *finished* while the open round is transcribing. These tests drive
+    // WorkspaceVoiceDriver directly and set the round's phase to reach the
+    // guard.
+    late WorkspaceVoiceDriver driver;
+
+    Future<void> flush() async {
+      for (var i = 0; i < 8; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      }
+    }
+
+    setUp(() async {
+      await h.vadRoute();
+      await h.conversationMode(true);
+      await h.controller.preferences.setString(
+        VoiceOfflinePrefs.bargeInPlaybackKey,
+        'on',
+      );
+      driver = WorkspaceVoiceDriver(
+        host: _Host(
+          h.controller,
+          VoiceInputController(device: h.device),
+          VoiceOutputController(h.device),
+        ),
+        device: h.device,
+        backgroundHost: h.background,
+        headphoneHost: h.route,
+      );
+      driver.attach();
+      h.route.route = HeadphoneRouteFixture.headphones;
+      await driver.headphones.refresh();
+    });
+
+    tearDown(() {
+      driver.endLoop();
+      driver.detach();
+      driver.releaseDevice();
+    });
+
+    Future<void> readAloudOverOpenRound() async {
+      final chat = h.controller.current!.chat!;
+      driver.conversation = chat.key;
+      driver.awaitingReply = true;
+      h.device.playbackDelay = Completer<void>();
+      h.gatewayEvent('message.start');
+      h.gatewayEvent('message.complete', {'text': 'Long reply read aloud.'});
+      await flush();
+      expect(h.device.spoken, 'Long reply read aloud.');
+      expect(driver.bargeIn.listening, isTrue, reason: 'playback round open');
+      expect(driver.bargeIn.listener.phase, ListenPhase.listening);
+      expect(h.device.cueCalls, isEmpty);
+    }
+
+    test('read-aloud that ends over a listening round plays the ready cue', () async {
+      // Control for the test below: the same setup reaches the guard.
+      await readAloudOverOpenRound();
+      h.device.playbackDelay!.complete();
+      await flush();
+      expect(h.device.cueCalls, ['ready']);
+    });
+
+    test('no ready cue when read-aloud ends while the round is not '
+        'listening', () async {
+      // Kills m7 (`if (bargeIn.listener.phase == ListenPhase.listening)` ->
+      // `if (true)` in the read-aloud settle callback).
+      await readAloudOverOpenRound();
+      driver.bargeIn.listener.phase = ListenPhase.transcribing;
+      h.device.playbackDelay!.complete();
+      await flush();
+      expect(driver.bargeIn.listening, isTrue, reason: 'the guard was reached');
+      expect(h.device.cueCalls, isEmpty);
+    });
   });
 }
