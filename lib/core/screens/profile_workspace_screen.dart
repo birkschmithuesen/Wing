@@ -620,15 +620,14 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
     // Own reasons keep each end attributable in the loop-end log. A send
     // still waiting for its turn to start must not read the previous turn's
     // failed/cancelled state as its own (t_0d1735b5).
-    final reason = current == null || current.key != loop
-        ? 'workspace:chatChanged'
-        : current.needsUserInput
-        ? 'workspace:needsUserInput'
-        : _voice.awaitingReply &&
-              !_voice.awaitingTurnStart &&
-              current.voiceTurnEnded
-        ? 'workspace:turnEnded'
-        : null;
+    final reason = workspaceLoopEndReason(
+      loop: loop,
+      current: current?.key,
+      needsUserInput: current?.needsUserInput ?? false,
+      awaitingReply: _voice.awaitingReply,
+      awaitingTurnStart: _voice.awaitingTurnStart,
+      turnEnded: current?.voiceTurnEnded ?? false,
+    );
     if (reason != null) _voice.endLoop(reason);
   }
 

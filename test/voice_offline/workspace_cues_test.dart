@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:wing/core/controllers/voice_input_controller.dart';
@@ -7,6 +8,9 @@ import 'package:wing/core/models/composer_action.dart';
 import 'package:wing/core/models/profile_session_key.dart';
 import 'package:wing/core/services/profile_workspace_controller.dart';
 import 'package:wing/voice_offline/chat_voice_view.dart';
+import 'package:wing/core/models/hermes_profile.dart';
+import 'package:wing/core/models/voice_processing_settings.dart';
+import 'package:wing/voice_offline/loop_end_log.dart';
 import 'package:wing/voice_offline/turn_listener.dart';
 import 'package:wing/voice_offline/voice_offline_prefs.dart';
 import 'package:wing/voice_offline/workspace_voice_driver.dart';
@@ -451,6 +455,142 @@ void main() {
       h.gatewayEvent('message.start');
       await wait(50);
       expect(driver.awaitingTurnStart, isFalse);
+    });
+
+    test('a finished wait leaves no listener behind (m3)', () async {
+      final chat = h.controller.current!.chat!;
+      await driver.sendConversationTurn(chat);
+      h.gatewayEvent('message.start');
+      await wait(100);
+      expect(driver.awaitingTurnStart, isFalse);
+      expect(driver.bargeIn.listening, isTrue, reason: 'first listen round');
+      await driver.bargeIn.close('test');
+      expect(driver.bargeIn.listening, isFalse);
+      driver.awaitingReply = true;
+      h.gatewayEvent('message.delta', {'text': 'more'});
+      await wait(100);
+      expect(
+        driver.bargeIn.listening,
+        isFalse,
+        reason: 'a leaked wait listener would open a second listen round',
+      );
+    });
+
+    test('ending the loop drops the wait; a restarted loop is not cut by the '
+        'old timer (m4)', () async {
+      final chat = h.controller.current!.chat!;
+      await driver.sendConversationTurn(chat);
+      expect(driver.awaitingTurnStart, isTrue);
+      await wait(500);
+      driver.endLoop('cancelRecording');
+      expect(driver.awaitingTurnStart, isFalse);
+      driver.conversation = chat.key;
+      driver.awaitingReply = true;
+      await wait(2200);
+      expect(driver.conversation, chat.key, reason: 'old timer must not fire');
+      expect(driver.loopEnds.entries.map((e) => e.reason), [
+        'cancelRecording',
+      ]);
+    });
+
+    test('an open microphone at the end of the window keeps the loop (m7)',
+        () async {
+      final chat = h.controller.current!.chat!;
+      await driver.sendConversationTurn(chat);
+      expect(driver.awaitingTurnStart, isTrue);
+      await host.voiceInput.start(
+        const LocalVoiceInputSettings(language: ''),
+        const VoiceDraft(text: '', selectionStart: 0, selectionEnd: 0),
+        (_) {},
+        createRemote: () => throw StateError('local only'),
+      );
+      expect(host.voiceInput.active, isTrue);
+      await wait(2500);
+      expect(driver.conversation, chat.key);
+      expect(
+        driver.loopEnds.entries.map((e) => e.reason),
+        isNot(contains('turnNotRunning')),
+      );
+    });
+
+    test('read-aloud playing at the end of the window keeps the loop (m7)',
+        () async {
+      final chat = h.controller.current!.chat!;
+      await driver.sendConversationTurn(chat);
+      expect(driver.awaitingTurnStart, isTrue);
+      h.device.playbackDelay = Completer<void>();
+      unawaited(host.voiceOutput.playAudio(Object(), () async => Uint8List(4)));
+      await wait(50);
+      expect(host.voiceOutput.owner, isNotNull);
+      await wait(2500);
+      expect(driver.conversation, chat.key);
+      expect(
+        driver.loopEnds.entries.map((e) => e.reason),
+        isNot(contains('turnNotRunning')),
+      );
+      h.device.playbackDelay!.complete();
+      await wait(50);
+    });
+
+    test('a reply taken during the wait ends it; a later busy chat opens no '
+        'listen round from it (m8)', () async {
+      final chat = h.controller.current!.chat!;
+      await driver.sendConversationTurn(chat);
+      expect(driver.awaitingTurnStart, isTrue);
+      driver.awaitingReply = false;
+      h.gatewayEvent('message.start');
+      await wait(100);
+      expect(chat.voiceBusy, isTrue);
+      expect(driver.awaitingTurnStart, isFalse);
+      expect(driver.bargeIn.listening, isFalse);
+    });
+  });
+
+  group('loop end reason on a workspace change (t_44a1461f)', () {
+    final loop = ProfileSessionKey(
+      WorkspaceScope(connectionId: 'c', profileName: 'p'),
+      'a',
+    );
+    final other = ProfileSessionKey(loop.workspace, 'b');
+    String? reason({
+      ProfileSessionKey? current,
+      bool needsUserInput = false,
+      bool awaitingReply = true,
+      bool awaitingTurnStart = false,
+      bool turnEnded = false,
+    }) => workspaceLoopEndReason(
+      loop: loop,
+      current: current,
+      needsUserInput: needsUserInput,
+      awaitingReply: awaitingReply,
+      awaitingTurnStart: awaitingTurnStart,
+      turnEnded: turnEnded,
+    );
+
+    test('a failed or cancelled chat ends the loop only without an open '
+        'turn-start wait (m5)', () {
+      expect(reason(current: loop, turnEnded: true), 'workspace:turnEnded');
+      expect(
+        reason(current: loop, turnEnded: true, awaitingTurnStart: true),
+        isNull,
+        reason: "the previous turn's state is not this turn's",
+      );
+      expect(
+        reason(current: loop, turnEnded: true, awaitingReply: false),
+        isNull,
+      );
+      expect(reason(current: loop), isNull);
+    });
+
+    test('a chat change is silent, needs-input is audible (m6)', () {
+      final changed = reason(current: other);
+      expect(changed, 'workspace:chatChanged');
+      expect(LoopEndLog.explicit(changed!), isTrue, reason: 'no ended cue');
+      expect(reason(), 'workspace:chatChanged');
+      final input = reason(current: loop, needsUserInput: true);
+      expect(input, 'workspace:needsUserInput');
+      expect(LoopEndLog.explicit(input!), isFalse, reason: 'ended cue');
+      expect(LoopEndLog.explicit('workspace:turnEnded'), isFalse);
     });
   });
 }
