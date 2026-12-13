@@ -18,7 +18,6 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
-import org.json.JSONArray
 import org.json.JSONObject
 import java.lang.ref.WeakReference
 
@@ -42,14 +41,21 @@ object ChatNotifications {
         Thread(task, "wing-notification-handles").apply { isDaemon = true }
     }
     private var directActionHost: Pair<Int, WeakReference<Activity>>? = null
-    private fun handles(context: Context): NotificationHandleStore = handleStore ?: run {
+    private var dismissalQueue: PendingDismissalQueue? = null
+    // The first access parses the bounded store once per process on the calling
+    // thread; only the per-render serialise/commit work is deferred to handleWriter.
+    @Synchronized private fun handles(context: Context): NotificationHandleStore = handleStore ?: run {
         val prefs = preferences(context.applicationContext)
-        NotificationHandleStore(
-            read = { prefs.getString("handles", null) },
-            write = { prefs.edit().putString("handles", it).commit() },
-            background = { flush -> handleWriter.execute { flush() } },
-        ).also { handleStore = it }
+        deferredHandleStore({ prefs.getString("handles", null) },
+            { prefs.edit().putString("handles", it).commit() }, handleWriter).also { handleStore = it }
     }
+    @Synchronized private fun dismissals(context: Context): PendingDismissalQueue = dismissalQueue ?: run {
+        val prefs = preferences(context.applicationContext)
+        deferredDismissalQueue({ prefs.getString("pending", null) },
+            { prefs.edit().putString("pending", it).commit() }, handleWriter).also { dismissalQueue = it }
+    }
+    /** Runs [block] after every store write queued so far has landed (or failed). */
+    fun afterPendingWrites(block: () -> Unit) = handleWriter.execute(block)
     fun consumeAction(context: Context, intent: Intent): JSONObject? =
         consumeIntent(context, intent, NotificationHandleStore.actionPurpose)
     private fun consumeIntent(context: Context, intent: Intent?, purpose: String): JSONObject? = try {
@@ -60,19 +66,6 @@ object ChatNotifications {
     fun mainHandoff(context: Context, value: JSONObject): String? =
         handles(context).issue(value.getInt("notification_id"), NotificationHandleStore.mainPurpose,
             JSONObject(value.toString()))
-    private fun pendingDismissals(context: Context): JSONArray {
-        return try {
-            val raw = preferences(context).getString("pending", "[]") ?: "[]"
-            if (raw.length > NotificationInteractionSchema.maxChars * 512) return JSONArray()
-            val source = JSONArray(raw)
-            val valid = JSONArray()
-            for (index in 0 until minOf(source.length(), 512)) {
-                val value = NotificationInteractionSchema.parse(source.optJSONObject(index)?.toString())
-                if (value?.opt("dismiss") == true) valid.put(value)
-            }
-            valid
-        } catch (_: Exception) { JSONArray() }
-    }
     private fun preferences(context: Context) = context.getSharedPreferences("notification_interactions", Context.MODE_PRIVATE)
 
     fun attach(source: Context, engine: FlutterEngine) {
@@ -103,20 +96,12 @@ object ChatNotifications {
                         "initialize" -> {
                             createChannels(context)
                             ready = true
-                            val queue = pendingDismissals(context)
-                            val deliveries = (0 until queue.length()).map { asMap(queue.getJSONObject(it)) } + pendingActions.map { asMap(it) }
+                            val deliveries = dismissals(context).all().map { asMap(it) } + pendingActions.map { asMap(it) }
                             pendingActions.clear()
                             result.success(deliveries)
                         }
                         "acknowledge" -> {
-                            val prefs = preferences(context)
-                            val queue = pendingDismissals(context)
-                            val remaining = JSONArray()
-                            for (index in 0 until queue.length()) {
-                                val entry = queue.getJSONObject(index)
-                                if (entry.optString("interaction_id") != call.arguments) remaining.put(entry)
-                            }
-                            prefs.edit().putString("pending", remaining.toString()).commit()
+                            dismissals(context).acknowledge(call.arguments)
                             result.success(null)
                         }
                         "finishDirectAction" -> {
@@ -166,10 +151,8 @@ object ChatNotifications {
         // become a deferred grant replayed on some later launch.
         if (value.optBoolean("dismiss")) {
             value.put("interaction_id", java.util.UUID.randomUUID().toString())
-            val prefs = preferences(context)
-            val queue = pendingDismissals(context)
-            if (queue.length() < 512) queue.put(value)
-            prefs.edit().putString("pending", queue.toString()).commit()
+            // Deferred write; NotificationDismissReceiver holds the broadcast open until it lands.
+            dismissals(context).add(value)
         }
         if (ready && channel != null) {
             channel!!.invokeMethod("interaction", asMap(value), object : MethodChannel.Result {
@@ -329,7 +312,11 @@ object ChatNotifications {
 
 class NotificationDismissReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        ChatNotifications.dismiss(context, intent)
+        // Keep the process alive until the queued dismissal write has landed,
+        // so a dismissal still survives process death after onReceive returns.
+        val pending = goAsync()
+        try { ChatNotifications.dismiss(context, intent) }
+        finally { ChatNotifications.afterPendingWrites { pending.finish() } }
     }
 }
 

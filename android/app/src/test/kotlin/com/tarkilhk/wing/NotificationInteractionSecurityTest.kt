@@ -358,6 +358,185 @@ class NotificationInteractionSecurityTest {
         assertNotNull(store.consume(last, NotificationHandleStore.actionPurpose))
     }
 
+    @Test fun consumeWritesTheRemovalDurablyEvenWhileDeferredWritesAreQueued() {
+        var persisted: String? = null
+        var allowWrite = true
+        val queued = mutableListOf<() -> Unit>()
+        val store = NotificationHandleStore({ persisted }, { if (allowWrite) persisted = it; allowWrite },
+            background = { queued.add(it) })
+        val token = store.issue(42, NotificationHandleStore.actionPurpose, action())!!
+        queued.forEach { it() }
+        queued.clear()
+        assertTrue(persisted!!.contains(token))
+        val other = store.issue(43, NotificationHandleStore.actionPurpose, action())!!
+        assertNotNull(store.consume(token, NotificationHandleStore.actionPurpose))
+        // Nothing queued has run: only a synchronous write can have removed it.
+        assertFalse(persisted!!.contains(token))
+        allowWrite = false
+        assertNull("A failed durable write must never deliver",
+            store.consume(other, NotificationHandleStore.actionPurpose))
+    }
+
+    @Test fun failedDeferredFlushIsRetriedByTheNextFlush() {
+        var persisted: String? = null
+        var allowWrite = false
+        val queued = mutableListOf<() -> Unit>()
+        val store = NotificationHandleStore({ persisted }, { if (allowWrite) persisted = it; allowWrite },
+            background = { queued.add(it) })
+        val token = store.issue(42, NotificationHandleStore.actionPurpose, action())!!
+        queued.forEach { it() }
+        queued.clear()
+        assertNull(persisted)
+        allowWrite = true
+        assertTrue(store.flush())
+        assertTrue(persisted.orEmpty().contains(token))
+    }
+
+    @Test fun staleQueuedFlushCannotRestoreATokenConsumedDuringItsWrite() {
+        val persisted = java.util.concurrent.atomic.AtomicReference<String?>(null)
+        val blockNextWrite = java.util.concurrent.atomic.AtomicBoolean(false)
+        val flushWriting = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        val queued = mutableListOf<() -> Unit>()
+        val store = NotificationHandleStore({ persisted.get() }, { value ->
+            if (blockNextWrite.compareAndSet(true, false)) {
+                flushWriting.countDown()
+                release.await(10, java.util.concurrent.TimeUnit.SECONDS)
+            }
+            persisted.set(value)
+            true
+        }, background = { queued.add(it) })
+        val token = store.issue(42, NotificationHandleStore.actionPurpose, action())!!
+        blockNextWrite.set(true)
+        // The flush snapshots the state that still holds the token, then blocks inside write.
+        val flusher = Thread { queued.forEach { it() } }.apply { start() }
+        assertTrue(flushWriting.await(10, java.util.concurrent.TimeUnit.SECONDS))
+        val consumed = java.util.concurrent.atomic.AtomicReference<JSONObject?>(null)
+        val consumer = Thread { consumed.set(store.consume(token, NotificationHandleStore.actionPurpose)) }.apply { start() }
+        // Either consume waits for the in-flight flush (BLOCKED) or it raced past it (TERMINATED).
+        val deadline = System.currentTimeMillis() + 10_000
+        while (consumer.state != Thread.State.BLOCKED && consumer.state != Thread.State.TERMINATED &&
+            System.currentTimeMillis() < deadline) Thread.sleep(1)
+        release.countDown()
+        flusher.join(10_000)
+        consumer.join(10_000)
+        assertNotNull(consumed.get())
+        assertFalse("The stale flush must not land after the consume", persisted.get().orEmpty().contains(token))
+    }
+
+    private fun storedHandles(count: Int): Pair<String, List<String>> {
+        val target = JSONObject(action().getString("payload"))
+            .put("profile", "p".repeat(4000)).put("session", "s".repeat(4000)).put("connection", "c".repeat(4000))
+        val value = action().put("payload", target.toString())
+        val tokens = List(count) { java.util.UUID.randomUUID().toString() }
+        val expires = System.currentTimeMillis() + 60 * 60 * 1000L
+        val raw = JSONArray().apply {
+            tokens.forEachIndexed { index, token ->
+                put(JSONObject().put("token", token).put("purpose", NotificationHandleStore.actionPurpose)
+                    .put("notification", index).put("expires", expires).put("value", JSONObject(value.toString())))
+            }
+        }.toString()
+        return raw to tokens
+    }
+
+    @Test fun storeWrittenUnderTheOldFourMegabyteBoundIsStillRead() {
+        val (raw, tokens) = storedHandles(50)
+        assertTrue(raw.length > 512 * 1024 && raw.length < 4 * 1024 * 1024)
+        var persisted: String? = raw
+        val store = NotificationHandleStore({ persisted }, { persisted = it; true })
+        assertNotNull("A still-valid handle from a pre-bound store must stay usable",
+            store.consume(tokens.last(), NotificationHandleStore.actionPurpose))
+        assertTrue(persisted!!.length <= 512 * 1024)
+    }
+
+    @Test fun legacyStoreIsTrimmedToTheNewBoundOnItsFirstWrite() {
+        val (raw, tokens) = storedHandles(300)
+        assertTrue(raw.length > 3 * 1024 * 1024 && raw.length <= 4 * 1024 * 1024)
+        var persisted: String? = raw
+        val store = NotificationHandleStore({ persisted }, { persisted = it; true })
+        // replace and invalidate do not bound by themselves; the trim must happen on load.
+        assertTrue(store.replace(9999, null, null))
+        assertTrue(persisted!!.length <= 512 * 1024)
+        assertNotNull(store.consume(tokens.last(), NotificationHandleStore.actionPurpose))
+    }
+
+    private class RecordingWriter {
+        val threads = java.util.Collections.synchronizedList(mutableListOf<Thread>())
+        var persisted: String? = null
+        val executor: java.util.concurrent.ExecutorService = java.util.concurrent.Executors.newSingleThreadExecutor()
+        fun write(value: String): Boolean { threads.add(Thread.currentThread()); persisted = value; return true }
+        fun drain() { executor.submit {}.get(10, java.util.concurrent.TimeUnit.SECONDS) }
+    }
+
+    @Test fun productionHandleStoreWritesOnTheWriterThreadOnly() {
+        val writer = RecordingWriter()
+        try {
+            val store = deferredHandleStore({ writer.persisted }, writer::write, writer.executor)
+            val token = store.issue(42, NotificationHandleStore.actionPurpose, action())!!
+            assertTrue(store.replace(43, null, null))
+            assertTrue(store.invalidate(44))
+            writer.drain()
+            assertTrue(writer.threads.isNotEmpty())
+            assertFalse("issue/replace/invalidate must not write on the caller",
+                writer.threads.contains(Thread.currentThread()))
+            assertTrue(writer.persisted!!.contains(token))
+        } finally { writer.executor.shutdownNow() }
+    }
+
+    private fun dismissal(id: String) = JSONObject().put("dismiss", true).put("chat", "scoped-chat")
+        .put("revision", "rev").put("interaction_id", id)
+
+    @Test fun productionDismissalQueueWritesOnTheWriterThreadOnly() {
+        val writer = RecordingWriter()
+        try {
+            val queue = deferredDismissalQueue({ writer.persisted }, writer::write, writer.executor)
+            queue.add(dismissal("a"))
+            queue.acknowledge("missing")
+            writer.drain()
+            assertTrue(writer.threads.isNotEmpty())
+            assertFalse("Dismissal persistence must not write on the caller",
+                writer.threads.contains(Thread.currentThread()))
+            assertEquals("a", JSONArray(writer.persisted).getJSONObject(0).getString("interaction_id"))
+        } finally { writer.executor.shutdownNow() }
+    }
+
+    @Test fun pendingDismissalsSurviveRestartAndKeepAcknowledgementOrder() {
+        var persisted: String? = null
+        var writes = 0
+        val queued = mutableListOf<() -> Unit>()
+        fun queue() = PendingDismissalQueue({ persisted }, { writes++; persisted = it; true }) { queued.add(it) }
+        val live = queue()
+        live.add(dismissal("a"))
+        live.add(dismissal("b"))
+        live.acknowledge("a")
+        assertEquals(0, writes)
+        assertEquals(listOf("b"), live.all().map { it.getString("interaction_id") })
+        queued.forEach { it() }
+        queued.clear()
+        assertEquals(1, writes)
+        assertEquals(listOf("b"), queue().all().map { it.getString("interaction_id") })
+        // An acknowledgement queued after an add removes it even before either write runs.
+        live.add(dismissal("c"))
+        live.acknowledge("b")
+        live.acknowledge("c")
+        queued.forEach { it() }
+        assertEquals(emptyList<String>(), queue().all().map { it.getString("interaction_id") })
+    }
+
+    @Test fun pendingDismissalQueueDiscardsInvalidStorageAndStaysBounded() {
+        var persisted: String? = JSONArray().put(dismissal("a")).put(action()).put(JSONObject().put("dismiss", "yes")).toString()
+        val queued = mutableListOf<() -> Unit>()
+        val queue = PendingDismissalQueue({ persisted }, { persisted = it; true }) { queued.add(it) }
+        assertEquals(listOf("a"), queue.all().map { it.getString("interaction_id") })
+        queue.all().first().put("interaction_id", "mutated")
+        assertEquals("a", queue.all().first().getString("interaction_id"))
+        repeat(600) { queue.add(dismissal("x$it")) }
+        assertEquals(512, queue.all().size)
+        queued.forEach { it() }
+        assertEquals(512, JSONArray(persisted).length())
+        assertEquals(emptyList<JSONObject>(), PendingDismissalQueue({ "{" }, { true }) { it() }.all())
+    }
+
     @Test fun dismissalsAreSchemaChecked() {
         val dismissal = JSONObject().put("dismiss", true).put("chat", "scoped-chat").put("revision", "rev")
         assertNotNull(NotificationInteractionSchema.parse(dismissal.toString()))

@@ -278,6 +278,72 @@ internal class NotificationHandleStore(
         })
 }
 
+/** Dismissals waiting for Dart. Parsed once per process; every change persists
+ * the newest list through [background], so receivers never serialise or commit inline.
+ */
+internal class PendingDismissalQueue(
+    private val read: () -> String?,
+    private val write: (String) -> Boolean,
+    private val background: (() -> Unit) -> Unit,
+) {
+    private companion object { const val maxEntries = 512 }
+
+    // Lock order: writeLock, then this. Cached objects are never mutated.
+    private val writeLock = Any()
+    private var cache: List<JSONObject>? = null
+    private var revision = 0L
+    private var persistedRevision = 0L
+
+    private fun load(): List<JSONObject> = try {
+        val raw = read() ?: "[]"
+        if (raw.length > NotificationInteractionSchema.maxChars * maxEntries) emptyList() else {
+            val source = JSONArray(raw)
+            (0 until minOf(source.length(), maxEntries)).mapNotNull { index ->
+                NotificationInteractionSchema.parse(source.optJSONObject(index)?.toString())
+                    ?.takeIf { it.opt("dismiss") == true }
+            }
+        }
+    } catch (_: Exception) { emptyList() }
+
+    private fun current(): List<JSONObject> = cache ?: load().also { cache = it }
+
+    // Caller holds this. The single writer applies changes in submission order.
+    private fun update(entries: List<JSONObject>) {
+        cache = entries
+        revision++
+        background { flush() }
+    }
+
+    @Synchronized fun all(): List<JSONObject> = current().map { JSONObject(it.toString()) }
+
+    @Synchronized fun add(value: JSONObject) {
+        val entries = current()
+        if (entries.size < maxEntries) update(entries + JSONObject(value.toString()))
+    }
+
+    @Synchronized fun acknowledge(interactionId: Any?) =
+        update(current().filter { it.optString("interaction_id") != interactionId })
+
+    /** Writes the newest list once; queued duplicates become no-ops. */
+    fun flush(): Boolean = synchronized(writeLock) {
+        val (target, snapshot) = synchronized(this) {
+            if (persistedRevision == revision) return true
+            revision to cache.orEmpty()
+        }
+        val written = write(JSONArray(snapshot).toString())
+        if (written) synchronized(this) { persistedRevision = maxOf(persistedRevision, target) }
+        written
+    }
+}
+
+// Production wiring: rendering, receivers and method-channel handlers run on the
+// main thread, so every deferred write goes to [writer] (a single thread in order).
+internal fun deferredHandleStore(read: () -> String?, write: (String) -> Boolean, writer: java.util.concurrent.Executor) =
+    NotificationHandleStore(read, write, background = { flush -> writer.execute { flush() } })
+
+internal fun deferredDismissalQueue(read: () -> String?, write: (String) -> Boolean, writer: java.util.concurrent.Executor) =
+    PendingDismissalQueue(read, write) { flush -> writer.execute { flush() } }
+
 /** External shares must carry a read grant and resolve to a different app's provider. */
 internal object ExternalShareUriPolicy {
     fun allows(scheme: String?, authority: String?, providerPackage: String?, ownPackage: String, granted: Boolean): Boolean =
