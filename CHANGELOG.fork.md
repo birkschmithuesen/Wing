@@ -11,6 +11,26 @@ commit between that base and `origin/voice-offline` to date, newest first.
 See [AGENTS.md](AGENTS.md#fork-changelog) for the rule that keeps this file and
 the README feature list current for every future change.
 
+## 2026-12-13
+
+### No ANR on screen lock from the notification handle store
+- **What:** `NotificationHandleStore` (notification tap/action tokens) keeps its
+  handles in memory after one parse, prunes expired ones on every access and is
+  capped at 512 KiB (was 4 MiB). Issuing, replacing and invalidating handles
+  persists on a background thread; consuming a handle still writes durably
+  before the action is delivered. See FCP-5 in `FORK_CORE_PATCHES.md`.
+- **Why:** On screen lock Android re-renders every shown notification on the
+  main thread (`onConfigurationChanged` -> `show`). Each render ran 3-5 store
+  operations, each re-parsing and schema-checking the whole handle JSON (up to
+  4 MiB), serialising it again and `commit()`-ing it to disk. This blocked input
+  dispatch past 5 s (`Waited 5000ms for FocusEvent(hasFocus=false)`), so Android
+  killed the process and with it the hands-free conversation microphone.
+- **Upstream-owned files:** `ChatNotifications.kt` and
+  `NotificationInteractionSecurity.kt` are upstream-owned -> Birk gave the go
+  2026-12-13 ('nur falls sie das Mikro abschaltet' - it does).
+- **Merge commit:** pending (branch `wing/t_d56845fb-wing-anr-on-screen-lock-kills-the-proces`)
+- **Card:** t_d56845fb
+
 ## 2026-12-12
 
 ### Conversation loop no longer dies silently (idle backstop, loop-end reasons, cues)

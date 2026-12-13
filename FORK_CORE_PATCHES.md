@@ -79,3 +79,23 @@ behind a slow `session.resume` (7-14 s under load). Logic in fork modules; marke
 - **PR-candidate branch:** `upstream-fix/fewer-serial-rpcs`
 - **Drop condition:** remove when upstream's chat search requires a minimum query
   length and its context refresh is deduplicated and skipped during a resume.
+
+## FCP-5: notification handle store off the main thread (t_d56845fb)
+
+- **Files:** `android/app/src/main/kotlin/com/tarkilhk/wing/NotificationInteractionSecurity.kt`,
+  `android/app/src/main/kotlin/com/tarkilhk/wing/ChatNotifications.kt`,
+  `android/app/src/test/kotlin/com/tarkilhk/wing/NotificationInteractionSecurityTest.kt`
+- **Change:** `NotificationHandleStore` parses its `handles` preference once per
+  process into an immutable in-memory list, prunes expired handles on every
+  access, and bounds the store to 512 KiB (was 4 MiB; older stores are read once
+  and trimmed). `issue`/`replace`/`invalidate` hand persistence to an optional
+  `background` scheduler; `ChatNotifications` passes a single daemon thread, so
+  JSON serialisation and `commit()` leave the main thread. `consume` still
+  writes synchronously before delivery, under a write lock that keeps a queued
+  stale write from restoring a consumed token.
+- **Go:** Birk, 2026-12-13 ("nur falls sie das Mikro abschaltet" - the ANR kills
+  the process and with it the conversation microphone).
+- **Upstream issue:** pending (not posted)
+- **Drop condition:** remove when upstream's notification rendering no longer
+  parses, serialises or commits the handle store on the main thread.
+- **Card:** t_d56845fb

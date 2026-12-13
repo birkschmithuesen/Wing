@@ -36,12 +36,18 @@ object ChatNotifications {
     private val displayed = mutableMapOf<Int, Map<*, *>>()
     private var observesConfiguration = false
     private var handleStore: NotificationHandleStore? = null
+    // Rendering runs on the main thread (also on screen-lock reconfiguration);
+    // handle serialisation and commit() must never block input dispatch there.
+    private val handleWriter = java.util.concurrent.Executors.newSingleThreadExecutor { task ->
+        Thread(task, "wing-notification-handles").apply { isDaemon = true }
+    }
     private var directActionHost: Pair<Int, WeakReference<Activity>>? = null
     private fun handles(context: Context): NotificationHandleStore = handleStore ?: run {
         val prefs = preferences(context.applicationContext)
         NotificationHandleStore(
             read = { prefs.getString("handles", null) },
             write = { prefs.edit().putString("handles", it).commit() },
+            background = { flush -> handleWriter.execute { flush() } },
         ).also { handleStore = it }
     }
     fun consumeAction(context: Context, intent: Intent): JSONObject? =

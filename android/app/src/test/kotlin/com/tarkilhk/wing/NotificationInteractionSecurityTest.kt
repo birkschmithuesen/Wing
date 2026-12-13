@@ -296,6 +296,68 @@ class NotificationInteractionSecurityTest {
         assertNull(store.issue(42, NotificationHandleStore.actionPurpose, action().put("review", "false")))
     }
 
+    @Test fun handleStoreParsesStorageOnceAndPrunesExpiredHandles() {
+        var persisted: String? = null
+        var reads = 0
+        var time = 1000L
+        val store = NotificationHandleStore({ reads++; persisted }, { persisted = it; true }, { time })
+        val expiring = store.issue(42, NotificationHandleStore.mainPurpose, action())!!
+        repeat(20) { assertTrue(store.replace(43, null, null)); assertNotNull(store.issue(43, NotificationHandleStore.actionPurpose, action())) }
+        assertTrue(store.invalidate(43))
+        assertEquals(1, reads)
+        time += 5 * 60 * 1000
+        assertNotNull(store.issue(44, NotificationHandleStore.actionPurpose, action()))
+        assertFalse(persisted!!.contains(expiring))
+        assertEquals(1, JSONArray(persisted).length())
+    }
+
+    @Test fun deferredWriterPersistsOffTheCallerAndRoundTripsAcrossRestart() {
+        var persisted: String? = null
+        var writes = 0
+        val queued = mutableListOf<() -> Unit>()
+        val store = NotificationHandleStore({ persisted }, { writes++; persisted = it; true },
+            background = { queued.add(it) })
+        val token = store.issue(42, NotificationHandleStore.actionPurpose, action())!!
+        val navigation = store.issue(42, NotificationHandleStore.navigationPurpose, action("", true))!!
+        assertTrue(store.replace(42, action().getString("payload"), "approval:request-one"))
+        assertEquals(0, writes)
+        assertNull(persisted)
+        queued.forEach { it() }
+        queued.clear()
+        // Coalesced: later tasks see the newest state already persisted.
+        assertEquals(1, writes)
+        val restarted = NotificationHandleStore({ persisted }, { persisted = it; true })
+        assertEquals("chat-one", JSONObject(restarted.readNavigation(navigation)!!.getString("payload")).getString("session"))
+        assertNull(restarted.consume(token, NotificationHandleStore.actionPurpose))
+    }
+
+    @Test fun deferredWriterNeverResurrectsAConsumedHandle() {
+        var persisted: String? = null
+        val queued = mutableListOf<() -> Unit>()
+        fun store() = NotificationHandleStore({ persisted }, { persisted = it; true }, background = { queued.add(it) })
+        val live = store()
+        val token = live.issue(42, NotificationHandleStore.actionPurpose, action())!!
+        // Consumption is durable before delivery, even with writes still queued.
+        assertNotNull(live.consume(token, NotificationHandleStore.actionPurpose))
+        assertFalse(persisted.orEmpty().contains(token))
+        queued.forEach { it() }
+        assertFalse(persisted.orEmpty().contains(token))
+        assertNull(store().consume(token, NotificationHandleStore.actionPurpose))
+        assertNull(live.consume(token, NotificationHandleStore.actionPurpose))
+    }
+
+    @Test fun storedHandlesStayFarBelowAMegabyte() {
+        var persisted: String? = null
+        val store = NotificationHandleStore({ persisted }, { persisted = it; true })
+        val target = JSONObject(action().getString("payload"))
+            .put("profile", "p".repeat(4000)).put("session", "s".repeat(4000)).put("connection", "c".repeat(4000))
+        val large = action().put("payload", target.toString())
+        var last = ""
+        repeat(200) { last = store.issue(it, NotificationHandleStore.actionPurpose, large)!! }
+        assertTrue(persisted!!.length <= 512 * 1024)
+        assertNotNull(store.consume(last, NotificationHandleStore.actionPurpose))
+    }
+
     @Test fun dismissalsAreSchemaChecked() {
         val dismissal = JSONObject().put("dismiss", true).put("chat", "scoped-chat").put("revision", "rev")
         assertNotNull(NotificationInteractionSchema.parse(dismissal.toString()))
