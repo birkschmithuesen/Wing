@@ -36,10 +36,19 @@ void main() {
     expect(h.controller.current!.chat!.runtime.execution, how);
   }
 
-  // A workspace change the screen listener sees.
+  // A workspace change the screen listener sees: a new session title.
+  var titles = 0;
   Future<void> change(WidgetTester tester) async {
-    await h.controller.updateDraft(h.controller.current!.chat!, 'next');
+    var seen = 0;
+    void count() => seen++;
+    h.controller.addListener(count);
+    h.gatewayEvent('session.title', {
+      'session_id': h.controller.current!.chat!.key.sessionId,
+      'title': 'Changed ${++titles}',
+    });
     await h.settle(tester);
+    h.controller.removeListener(count);
+    expect(seen, greaterThan(0), reason: 'the screen listener must have run');
   }
 
   for (final how in [ChatExecution.failed, ChatExecution.cancelled]) {
