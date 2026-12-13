@@ -2896,6 +2896,11 @@
       "feature": "voice",
       "library": "lib/voice_offline/language_guess.dart"
     },
+    "lib/voice_offline/loop_end_log.dart": {
+      "role": "application",
+      "feature": "voice",
+      "library": "lib/voice_offline/loop_end_log.dart"
+    },
     "lib/voice_offline/sentence_splitter.dart": {
       "role": "domain",
       "feature": "voice",

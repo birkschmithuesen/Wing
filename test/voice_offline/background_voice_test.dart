@@ -12,6 +12,10 @@ class _Host implements BackgroundVoiceHost {
   Object? error;
   final listens = <bool>[];
   Object? listenError;
+  var touches = 0;
+
+  @override
+  Future<void> touch() async => touches++;
 
   @override
   Stream<String> get stopped => controller.stream;
@@ -39,12 +43,21 @@ void main() {
   late _Host host;
   late BackgroundVoice voice;
   var stops = 0;
+  var alive = true;
   setUp(() {
     host = _Host();
     stops = 0;
-    voice = BackgroundVoice(host, onStopped: () => stops++);
+    alive = true;
+    voice = BackgroundVoice(
+      host,
+      onStopped: () => stops++,
+      alive: () => alive,
+    );
   });
-  tearDown(() => host.controller.close());
+  tearDown(() {
+    voice.dispose();
+    return host.controller.close();
+  });
 
   test('holds once and releases once', () async {
     voice.sync(want: true);
@@ -179,6 +192,87 @@ void main() {
     voice.listening(true);
     await pumpEventQueue();
     expect(host.listens, [true]);
+    expect(voice.held, isTrue);
+  });
+
+  // Card t_2148d2e5 E1: the native idle backstop (10 min) used to be pushed
+  // out only when the listening state changed, so a silent listen restart
+  // during a long agent turn let it expire and end a live conversation.
+  // The BackgroundVoice future chain must start inside the test's fake-async
+  // zone, so these tests build their own instance instead of using setUp's.
+  void freshVoice() {
+    voice.dispose();
+    host = _Host();
+    voice = BackgroundVoice(
+      host,
+      onStopped: () => stops++,
+      alive: () => alive,
+    );
+  }
+
+  Future<int> longestSilence(WidgetTester tester, int minutes) async {
+    var longest = 0;
+    var since = 0;
+    var seen = host.touches;
+    for (var i = 0; i < minutes; i++) {
+      await tester.pump(const Duration(minutes: 1));
+      if (host.touches != seen) {
+        seen = host.touches;
+        since = 0;
+      }
+      since++;
+      if (since > longest) longest = since;
+    }
+    return longest;
+  }
+
+  testWidgets('a live conversation keeps the hold alive through a long turn', (
+    tester,
+  ) async {
+    freshVoice();
+    voice.sync(want: true);
+    await tester.pump();
+    // 25 minutes of agent turn with no listening state change at all.
+    final longest = await longestSilence(tester, 25);
+    expect(longest, lessThan(10), reason: 'native backstop is 10 minutes');
+    expect(host.touches, greaterThan(5));
+    voice.dispose();
+    await tester.pump();
+  });
+
+  testWidgets('an orphaned hold (no conversation in Dart) sends no keep-alive', (
+    tester,
+  ) async {
+    alive = false;
+    freshVoice();
+    voice.sync(want: true);
+    await tester.pump();
+    final longest = await longestSilence(tester, 25);
+    expect(longest, greaterThanOrEqualTo(10), reason: 'backstop may expire');
+    expect(host.touches, 0);
+    voice.dispose();
+    await tester.pump();
+  });
+
+  testWidgets('keep-alive stops with the hold', (tester) async {
+    freshVoice();
+    voice.sync(want: true);
+    await tester.pump();
+    voice.sync(want: false);
+    await tester.pump();
+    await longestSilence(tester, 10);
+    expect(host.touches, 0);
+  });
+
+  test('touch is forwarded only while held, and failures keep the hold', () async {
+    voice.touch();
+    await pumpEventQueue();
+    expect(host.touches, 0);
+    voice.sync(want: true);
+    await pumpEventQueue();
+    voice.touch();
+    await pumpEventQueue();
+    expect(host.touches, 1);
     expect(voice.held, isTrue);
   });
 }

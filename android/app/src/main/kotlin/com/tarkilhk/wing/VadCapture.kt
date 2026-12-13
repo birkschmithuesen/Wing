@@ -107,6 +107,12 @@ class VadCapture(
         r.reader = thread(name = "WingVad") { read(r) }
     }
 
+    /** Standalone cues from Dart: "ready" = mic live again after read-aloud, "ended" = the conversation
+     *  loop ended on its own (distinct negative tone, unlike the start beep and the ack). */
+    fun playCue(kind: String) {
+        cue(if (kind == "ended") ToneGenerator.TONE_PROP_NACK else ToneGenerator.TONE_PROP_BEEP, wait = false)
+    }
+
     /** [wait] keeps the "listening" cue out of the recording (about 250 ms before capture starts). */
     private fun cue(tone: Int, wait: Boolean) {
         try {
@@ -223,12 +229,21 @@ class VadCapture(
     }
 
     private fun stopReading(r: Round) {
+        stopCapture(r)
+        releaseMic(r)
+    }
+
+    /** AudioRecord.stop() and the reader join can block on a stuck audio HAL (up to 500 ms for the join). */
+    private fun stopCapture(r: Round) {
         r.stopped = true
         try { r.record?.stop() } catch (_: Exception) {}
         // Never release here: the reader releases its own resources when it exits (see read).
         try { r.reader?.join(500) } catch (_: InterruptedException) {}
-        // finish, cancel, fail and pause all pass here: A2DP returns before recognition starts.
-        // A held car-kit session (see start()) owns the link across rounds; leave it alone.
+    }
+
+    /** finish, cancel, fail and pause all end here: A2DP returns before recognition starts.
+     *  A held car-kit session (see start()) owns the link across rounds; leave it alone. */
+    private fun releaseMic(r: Round) {
         if (!r.options.holdMic) mic.release()
     }
 
@@ -265,7 +280,21 @@ class VadCapture(
 
     private fun cancelCurrent() { round?.let { cancelRound(it) } }
 
-    fun pause() { round?.let { r -> fail(r, "Recording stopped because Wing left the foreground.") } }
+    /** Focus loss (MainActivity.onPause). The main thread must not wait on the audio HAL here (ANR subreason 41
+     *  "Waited 5000ms for FocusEvent(hasFocus=false)", t_2148d2e5 E2): Dart hears the error at once, the blocking
+     *  teardown runs on a worker and only the mic link release comes back to the main thread. */
+    fun pause() {
+        val r = round ?: return
+        r.stopped = true
+        round = null
+        emit(mapOf("id" to r.id, "error" to "Recording stopped because Wing left the foreground."))
+        thread(name = "WingVadPause") {
+            stopCapture(r)
+            if (r.options.debug) writeDebug(r, JSONObject().put("reason", "error").put("error", "paused"), emptyMap(), JSONObject())
+            // A round started after resume owns the link now; only release for our own.
+            handler.post { if (round == null) releaseMic(r) }
+        }
+    }
 
     fun close() { cancelCurrent() }
 }

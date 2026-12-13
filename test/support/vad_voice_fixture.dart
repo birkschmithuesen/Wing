@@ -31,6 +31,7 @@ mixin VadVoiceFixture implements VadVoiceDevice {
   int removals = 0;
   int debugDeletes = 0;
   int _firstWindow = 0;
+  final cueCalls = <String>[];
   final micLinkOpens = <String>[];
   final micLinkCloses = <String>[];
   bool micLinkReady = true;
@@ -53,6 +54,9 @@ mixin VadVoiceFixture implements VadVoiceDevice {
       },
     });
   }
+
+  @override
+  Future<void> playCue(String kind) async => cueCalls.add(kind);
 
   @override
   Future<bool> startVad(String id, VadCaptureOptions options) async {

@@ -11,6 +11,38 @@ commit between that base and `origin/voice-offline` to date, newest first.
 See [AGENTS.md](AGENTS.md#fork-changelog) for the rule that keeps this file and
 the README feature list current for every future change.
 
+## 2026-12-12
+
+### Conversation loop no longer dies silently (idle backstop, loop-end reasons, cues)
+- **What:** (1) The native 10-minute idle backstop of `BackgroundVoiceService`
+  is now fed by real conversation activity: Dart sends a cheap `touch` on every
+  listen round start/restart (including silent restarts), dictation edge and
+  read-aloud edge, plus a 2-minute heartbeat while a conversation is alive
+  (listen round, dictation, read-aloud, agent turn in flight). Only an
+  orphaned hold (no conversation in Dart) can still expire.
+  (2) Every end of the conversation loop records a reason (`idleTimeout`,
+  `error`, `notice`, `focusLost`, `stopSpeech`, `call`, `canContinue:<condition>`,
+  `background:<native reason>`, ...): last 50 in memory (`LoopEndLog`), every one
+  in the diagnostic journal as `voice.loop_end` (exported with the diagnostic
+  logs) and in logcat as `WingBargeIn loop end reason=...`; the native hold
+  also journals `voice.hold_stop`.
+  (3) A distinct "conversation ended" tone (`TONE_PROP_NACK`, method
+  `playCue('ended')`) plays when the loop ends for any reason but the user's own
+  action; it follows `voice.vad_cues`. (4) A "ready" cue (`playCue('ready')`)
+  plays when the read-aloud queue drains over an open listen round; it follows
+  `voice.vad_cues` and the existing `voice.conversation_start_cue` (no new
+  toggle). The reopened-dictation path keeps its own start beep, no double.
+  (5) Focus-loss ANR (`Waited 5000ms for FocusEvent(hasFocus=false)`):
+  `VadCapture.pause()` (called from `MainActivity.onPause`) no longer runs
+  `AudioRecord.stop()` and the reader join (up to 500 ms, unbounded if the audio
+  HAL stalls) on the main thread; the error reaches Dart at once, the teardown
+  runs on a worker and only the mic link release returns to the main thread.
+  Not reproducible off-device; see the card report for what was ruled out.
+- **Why:** a barge-in round restarting silently during an agent turn longer than
+  10 minutes never changed the listening state, so the backstop stopped the hold,
+  `cancel()` ended the loop and the mic never reopened after the reply.
+- **Merge commit:** `<pending>` (card t_2148d2e5)
+
 ## 2026-12-05
 
 ### Fewer serial-blocking RPCs: search minimum length and context-gauge gate

@@ -35,4 +35,23 @@ class HoldIdleTimerTest {
         subject.stop()
         assertFalse(subject.expired(now = 1_000_000L))
     }
+
+    @Test
+    fun `a two minute heartbeat keeps a ten minute backstop alive through a long turn`() {
+        val subject = HoldIdleTimer(timeoutMs = 600_000L)
+        subject.start(now = 0L)
+        var now = 0L
+        while (now < 30 * 60_000L) {
+            now += 120_000L
+            assertFalse(subject.expired(now))
+            subject.touch(now)
+        }
+    }
+
+    @Test
+    fun `an orphaned hold without heartbeats still expires`() {
+        val subject = HoldIdleTimer(timeoutMs = 600_000L)
+        subject.start(now = 0L)
+        assertTrue(subject.expired(now = 600_000L))
+    }
 }

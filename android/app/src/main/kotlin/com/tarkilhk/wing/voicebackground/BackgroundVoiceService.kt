@@ -18,6 +18,7 @@ import android.os.SystemClock
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import com.tarkilhk.wing.DiagnosticRuntime
 import com.tarkilhk.wing.MainActivity
 import com.tarkilhk.wing.R
 
@@ -81,6 +82,7 @@ class BackgroundVoiceService : Service() {
     private fun finish(reason: String) {
         val resolved = stopReason.resolve(reason) ?: return
         Log.i(TAG, "stop reason=$resolved")
+        DiagnosticRuntime.record("voice.hold_stop", mapOf("reason" to resolved))
         onStopped?.invoke(resolved)
         stopSelf()
     }
@@ -104,8 +106,7 @@ class BackgroundVoiceService : Service() {
         idleHandler.postDelayed(idleCheck, IDLE_CHECK_INTERVAL_MS)
     }
 
-    /** A barge-in listen round opening or closing counts as a live conversation,
-     * pushing the idle-timeout deadline out. */
+    /** Any real conversation activity pushes the idle-timeout deadline out. */
     private fun touchIdleTimeout() {
         idleTimer.touch(SystemClock.elapsedRealtime())
     }
@@ -182,11 +183,11 @@ class BackgroundVoiceService : Service() {
         private const val CHANNEL_ID = "voice_conversation"
         private const val NOTIFICATION_ID = 214611
 
-        /** Safety backstop (t_8f6a3d26): no `listening()` activity for this long
-         * force-stops the hold even if the conversation loop never told it to.
-         * A vad round or a single spoken reply normally finishes in seconds;
-         * ten minutes gives generous margin above any plausible turn while
-         * bounding the worst-case wakelock/foreground-service drain. */
+        /** Safety backstop (t_8f6a3d26): no `listening()`/`touch()` activity for
+         * this long force-stops the hold. Dart sends `touch()` on every listen
+         * round (re)start, dictation and read-aloud edge, plus a heartbeat while
+         * a conversation is alive (t_2148d2e5): a long agent turn no longer
+         * expires it, only an orphaned hold (no conversation in Dart) does. */
         private const val IDLE_TIMEOUT_MS = 10 * 60 * 1000L
         private const val IDLE_CHECK_INTERVAL_MS = 60 * 1000L
         private val callModes = setOf(
@@ -215,6 +216,13 @@ class BackgroundVoiceService : Service() {
             Log.i(TAG, if (on) "listening on" else "listening off")
             service.getSystemService(NotificationManager::class.java)
                 .notify(NOTIFICATION_ID, service.notification(on))
+        }
+
+        /** Live-conversation keep-alive from Dart (listen round restart,
+         * dictation, read-aloud, agent turn in flight): pushes the idle
+         * deadline out without notification churn. */
+        fun touch() {
+            instance?.touchIdleTimeout()
         }
 
         /** Hook for VoiceChannel.pause(): true keeps the vad round and playback. */

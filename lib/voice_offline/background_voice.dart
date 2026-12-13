@@ -15,6 +15,10 @@ abstract interface class BackgroundVoiceHost {
 
   /// Shows whether a barge-in listen round has the microphone open.
   Future<void> listening(bool on);
+
+  /// Live-conversation keep-alive: pushes the native idle backstop out
+  /// without touching the notification.
+  Future<void> touch();
 }
 
 class AndroidBackgroundVoiceHost implements BackgroundVoiceHost {
@@ -44,23 +48,41 @@ class AndroidBackgroundVoiceHost implements BackgroundVoiceHost {
   @override
   Future<void> listening(bool on) =>
       _channel.invokeMethod<void>('listening', {'on': on});
+
+  @override
+  Future<void> touch() => _channel.invokeMethod<void>('touch');
 }
 
 /// Holds the microphone service while a vad conversation runs, so a lifecycle
 /// pause no longer ends it. Calls to the host are serialised; each one
 /// applies the latest wish.
 class BackgroundVoice {
-  BackgroundVoice(this._host, {required VoidCallback onStopped}) {
-    _subscription = _host.stopped.listen((_) {
+  BackgroundVoice(
+    this._host, {
+    required VoidCallback onStopped,
+    this.alive,
+    this.heartbeat = const Duration(minutes: 2),
+  }) {
+    _subscription = _host.stopped.listen((reason) {
       if (!_held) return;
+      lastStopReason = reason;
       _held = false;
       _want = false;
       _shown = false;
+      _syncBeat();
       onStopped();
     });
   }
 
   final BackgroundVoiceHost _host;
+
+  /// Whether a live conversation (a listen round, a dictation, a read-aloud
+  /// or an agent turn in flight) is running on the Dart side. While held and
+  /// true, a [heartbeat] keeps the native idle backstop (10 minutes) from
+  /// ending the hold; once false the backstop is free to expire an orphan.
+  final bool Function()? alive;
+  final Duration heartbeat;
+  Timer? _beat;
   late final StreamSubscription<String> _subscription;
   Future<void> _queue = Future.value();
   bool _held = false;
@@ -71,6 +93,9 @@ class BackgroundVoice {
   bool _shown = false;
 
   bool get held => _held;
+
+  /// The reason the native side gave for the last stop it ended on its own.
+  String? lastStopReason;
 
   /// Held while Wing is not in the foreground (screen off, other app).
   bool get screenOff => _held && !_resumed;
@@ -90,6 +115,30 @@ class BackgroundVoice {
     if (_disposed || on == _listening) return;
     _listening = on;
     _queue = _queue.then((_) => _show());
+  }
+
+  /// Real conversation activity: pushes the native idle deadline out.
+  void touch() {
+    if (_disposed || !_held) return;
+    _queue = _queue.then((_) async {
+      if (!_held) return;
+      try {
+        await _host.touch();
+      } on Object {
+        // A missed keep-alive is retried by the next event or heartbeat.
+      }
+    });
+  }
+
+  void _syncBeat() {
+    if (_held && !_disposed) {
+      _beat ??= Timer.periodic(heartbeat, (_) {
+        if (alive?.call() ?? false) touch();
+      });
+    } else {
+      _beat?.cancel();
+      _beat = null;
+    }
   }
 
   Future<void> _show() async {
@@ -113,6 +162,7 @@ class BackgroundVoice {
       held = false;
     }
     _held = want && held;
+    _syncBeat();
     if (!_held) _shown = false;
     await _show();
   }
@@ -127,6 +177,8 @@ class BackgroundVoice {
   void dispose() {
     if (_disposed) return;
     _disposed = true;
+    _beat?.cancel();
+    _beat = null;
     _queue = _queue.then((_) => _apply());
     unawaited(_subscription.cancel());
   }
