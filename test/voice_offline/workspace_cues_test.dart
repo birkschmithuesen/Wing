@@ -47,6 +47,8 @@ class _Host implements WorkspaceVoiceHost {
   /// busy, like the send RPC resolving before the gateway's turn start.
   Future<void> Function()? onSend;
   @override
+  Future<void> dictate(ProfileChat chat, {bool resume = false}) async {}
+  @override
   Map<ComposerAction, String?> composerActions(ProfileChat chat) => const {};
   @override
   Future<void> performComposerAction(
