@@ -11,6 +11,26 @@ commit between that base and `origin/voice-offline` to date, newest first.
 See [AGENTS.md](AGENTS.md#fork-changelog) for the rule that keeps this file and
 the README feature list current for every future change.
 
+## 2026-12-13
+
+### Conversation loop survives the send/turn-start race
+- **What:** a conversation send that returns before the chat turned busy no
+  longer ends the loop at once with `turnNotRunning`. The driver waits up to
+  `WorkspaceVoiceDriver.defaultTurnStartGrace` (15 s) on workspace changes: the
+  turn turning busy opens the listen round, a reply in the window takes the
+  normal read-aloud path, and only a turn that never starts ends the loop with
+  `turnNotRunning` (ended tone). The workspace screen's end check no longer
+  reads the previous turn's failed/cancelled state as the new turn's while that
+  wait runs, and logs its own reasons instead of the generic `endLoop`:
+  `workspace:chatChanged` (silent, user navigation), `workspace:needsUserInput`
+  and `workspace:turnEnded` (both audible). The steer path needed no change: it
+  only runs on an already busy chat.
+- **Why:** live log showed `loop end reason=turnNotRunning` 1 ms after an
+  accepted send whose reply came 15 s later: the send RPC resolves before the
+  gateway's turn-start event flips the runtime state. A further unexplained
+  `loop end reason=endLoop` after a listen round opened could not be attributed.
+- **Merge commit:** TBD (card t_0d1735b5)
+
 ## 2026-12-12
 
 ### Conversation loop no longer dies silently (idle backstop, loop-end reasons, cues)
