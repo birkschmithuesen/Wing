@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:wing/core/services/connection_diagnostics.dart';
 import 'package:wing/voice_offline/loop_end_log.dart';
@@ -69,6 +71,25 @@ void main() {
       await h.settle(tester);
       expect(h.vadStarts(), 2, reason: 'Cancel reopened a round: loop alive');
       expect(journal.where((l) => l.contains('voice.loop_end')), isEmpty);
+    });
+
+    testWidgets('a failed read-aloud is journaled as speechNotFinished and plays '
+        'the ended tone', (tester) async {
+      // Kills m8: endLoop('speechNotFinished') -> endLoop('cancel'). 'cancel'
+      // is an explicit reason, so the mutant would both journal the wrong
+      // reason and silence the ended tone.
+      await h.listenTurn(false);
+      h.device.playbackDelay = Completer<void>();
+      await h.vadConversationTurn(tester);
+      await h.completeReply(tester, 'Short reply.');
+      expect(h.device.spoken, 'Short reply.', reason: 'read-aloud is running');
+      journal.clear();
+      h.device.playbackDelay!.completeError(StateError('playback failed'));
+      await h.settle(tester);
+      final ends = journal.where((l) => l.contains('voice.loop_end')).toList();
+      expect(ends, hasLength(1));
+      expect(ends.single, contains('"reason":"speechNotFinished"'));
+      expect(h.device.cueCalls, ['ended']);
     });
 
     testWidgets('a reply that cannot continue names the failed condition', (tester) async {
