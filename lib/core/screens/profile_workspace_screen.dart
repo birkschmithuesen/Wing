@@ -68,7 +68,7 @@ import '../widgets/mention_suggestions.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'chat_account_usage_screen.dart';
-import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:flutter/foundation.dart' show ValueListenable, visibleForTesting;
 import '../services/background_monitoring_service.dart';
 import 'package:flutter/services.dart';
 
@@ -208,6 +208,9 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
     backgroundHost: widget.backgroundVoice,
     headphoneHost: widget.headphoneRoute,
   );
+  /// Test seam: the screen's voice driver, for the loop-end wiring tests.
+  @visibleForTesting
+  WorkspaceVoiceDriver get voiceDriverForTest => _voice;
   @override
   ProfileChat? get currentChat =>
       controller.notificationChat ?? controller.current?.chat;

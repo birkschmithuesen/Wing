@@ -766,6 +766,10 @@ class WorkspaceVoiceDriver extends ChangeNotifier {
     });
   }
 
+  /// Test seam: opens the turn-start wait without a real send race.
+  @visibleForTesting
+  void openTurnStartWaitForTest(ProfileChat chat) => _awaitTurnStart(chat);
+
   void _stopTurnStartWait() {
     _turnStartTimer?.cancel();
     _turnStartTimer = null;

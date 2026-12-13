@@ -507,6 +507,7 @@ void main() {
       expect(host.voiceInput.active, isTrue);
       await wait(2500);
       expect(driver.conversation, chat.key);
+      expect(driver.awaitingTurnStart, isFalse, reason: 'window closed (o3)');
       expect(
         driver.loopEnds.entries.map((e) => e.reason),
         isNot(contains('turnNotRunning')),
@@ -524,10 +525,28 @@ void main() {
       expect(host.voiceOutput.owner, isNotNull);
       await wait(2500);
       expect(driver.conversation, chat.key);
+      expect(driver.awaitingTurnStart, isFalse, reason: 'window closed (o3)');
       expect(
         driver.loopEnds.entries.map((e) => e.reason),
         isNot(contains('turnNotRunning')),
       );
+      h.device.playbackDelay!.complete();
+      await wait(50);
+    });
+
+    test('a turn that starts after a kept loop opens no listen round from '
+        'the closed wait (o3)', () async {
+      final chat = h.controller.current!.chat!;
+      await driver.sendConversationTurn(chat);
+      h.device.playbackDelay = Completer<void>();
+      unawaited(host.voiceOutput.playAudio(Object(), () async => Uint8List(4)));
+      await wait(2600);
+      expect(driver.conversation, chat.key);
+      expect(driver.awaitingTurnStart, isFalse);
+      h.gatewayEvent('message.start');
+      await wait(100);
+      expect(chat.voiceBusy, isTrue);
+      expect(driver.bargeIn.listening, isFalse, reason: 'old wait is closed');
       h.device.playbackDelay!.complete();
       await wait(50);
     });
