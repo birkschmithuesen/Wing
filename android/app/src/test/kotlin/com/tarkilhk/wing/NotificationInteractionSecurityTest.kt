@@ -462,15 +462,13 @@ class NotificationInteractionSecurityTest {
 
     private class RecordingWriter {
         val threads = java.util.Collections.synchronizedList(mutableListOf<Thread>())
-        var persisted: String? = null
+        val values = java.util.concurrent.ConcurrentHashMap<String, String>()
         val executor: java.util.concurrent.ExecutorService = java.util.concurrent.Executors.newSingleThreadExecutor()
-        fun write(value: String): Boolean { threads.add(Thread.currentThread()); persisted = value; return true }
         /** Fake prefs: reads/commits one slot per key and records the committing thread. */
-        val prefs = object : NotificationPrefs {
-            val values = java.util.concurrent.ConcurrentHashMap<String, String>()
-            override fun getString(key: String) = values[key]
+        val prefs: NotificationPrefs = object : NotificationPrefs {
+            override fun getString(key: String): String? = values[key]
             override fun commitString(key: String, value: String): Boolean {
-                threads.add(Thread.currentThread()); values[key] = value; persisted = value; return true
+                threads.add(Thread.currentThread()); values[key] = value; return true
             }
         }
         fun drain() { executor.submit {}.get(10, java.util.concurrent.TimeUnit.SECONDS) }
@@ -487,7 +485,7 @@ class NotificationInteractionSecurityTest {
             assertTrue(writer.threads.isNotEmpty())
             assertFalse("issue/replace/invalidate must not write on the caller",
                 writer.threads.contains(Thread.currentThread()))
-            assertTrue(writer.prefs.values.getValue("handles").contains(token))
+            assertTrue(writer.values.getValue("handles").contains(token))
         } finally { writer.executor.shutdownNow() }
     }
 
@@ -504,7 +502,26 @@ class NotificationInteractionSecurityTest {
             assertTrue(writer.threads.isNotEmpty())
             assertFalse("Dismissal persistence must not write on the caller",
                 writer.threads.contains(Thread.currentThread()))
-            assertEquals("a", JSONArray(writer.prefs.values.getValue("pending")).getJSONObject(0).getString("interaction_id"))
+            assertEquals("a", JSONArray(writer.values.getValue("pending")).getJSONObject(0).getString("interaction_id"))
+        } finally { writer.executor.shutdownNow() }
+    }
+
+    // m14a/q14a: ChatNotifications gets both stores from productionNotificationStores only.
+    @Test fun productionNotificationStoresNeverCommitOnTheCallerThread() {
+        val writer = RecordingWriter()
+        try {
+            val stores = productionNotificationStores(writer.prefs, writer.executor)
+            val token = stores.handles.issue(42, NotificationHandleStore.actionPurpose, action())!!
+            assertTrue(stores.handles.replace(43, null, null))
+            assertTrue(stores.handles.invalidate(44))
+            stores.dismissals.add(dismissal("a"))
+            stores.dismissals.acknowledge("a")
+            writer.drain()
+            assertTrue(writer.threads.isNotEmpty())
+            assertFalse("Stores built for ChatNotifications must not commit on the caller",
+                writer.threads.contains(Thread.currentThread()))
+            assertTrue(writer.prefs.values.getValue("handles").contains(token))
+            assertTrue(writer.prefs.values.containsKey("pending"))
         } finally { writer.executor.shutdownNow() }
     }
 

@@ -34,26 +34,27 @@ object ChatNotifications {
     private val pendingActions = mutableListOf<JSONObject>()
     private val displayed = mutableMapOf<Int, Map<*, *>>()
     private var observesConfiguration = false
-    private var handleStore: NotificationHandleStore? = null
+    private var notificationStores: NotificationStores? = null
     // Rendering runs on the main thread (also on screen-lock reconfiguration);
     // handle serialisation and commit() must never block input dispatch there.
     private val handleWriter = java.util.concurrent.Executors.newSingleThreadExecutor { task ->
         Thread(task, "wing-notification-handles").apply { isDaemon = true }
     }
     private var directActionHost: Pair<Int, WeakReference<Activity>>? = null
-    private var dismissalQueue: PendingDismissalQueue? = null
     // The first access parses the bounded store once per process on the calling
     // thread; only the per-render serialise/commit work is deferred to handleWriter.
     private fun prefsFor(context: Context) = preferences(context.applicationContext).let { prefs ->
         object : NotificationPrefs {
-            override fun getString(key: String) = prefs.getString(key, null)
+            override fun getString(key: String): String? = prefs.getString(key, null)
             override fun commitString(key: String, value: String) = prefs.edit().putString(key, value).commit()
         }
     }
-    @Synchronized private fun handles(context: Context): NotificationHandleStore = handleStore
-        ?: deferredHandleStore(prefsFor(context), handleWriter).also { handleStore = it }
-    @Synchronized private fun dismissals(context: Context): PendingDismissalQueue = dismissalQueue
-        ?: deferredDismissalQueue(prefsFor(context), handleWriter).also { dismissalQueue = it }
+    // Both stores come from the single production seam productionNotificationStores,
+    // which the JVM tests drive with a fake NotificationPrefs.
+    @Synchronized private fun stores(context: Context): NotificationStores = notificationStores
+        ?: productionNotificationStores(prefsFor(context), handleWriter).also { notificationStores = it }
+    private fun handles(context: Context): NotificationHandleStore = stores(context).handles
+    private fun dismissals(context: Context): PendingDismissalQueue = stores(context).dismissals
     /** Runs [block] after every store write queued so far has landed (or failed). */
     fun afterPendingWrites(block: () -> Unit) = handleWriter.execute(block)
     fun consumeAction(context: Context, intent: Intent): JSONObject? =
