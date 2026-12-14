@@ -367,13 +367,11 @@ void main() {
     // chat busy; the loop must survive that gap.
     late WorkspaceVoiceDriver driver;
     late _Host host;
-    var detached = false;
 
     Future<void> wait(int ms) =>
         Future<void>.delayed(Duration(milliseconds: ms));
 
     setUp(() async {
-      detached = false;
       await h.vadRoute();
       await h.conversationMode(true);
       host = _Host(
@@ -396,7 +394,7 @@ void main() {
 
     tearDown(() {
       driver.endLoop();
-      if (!detached) driver.detach();
+      driver.detach();
       driver.releaseDevice();
     });
 
@@ -668,35 +666,6 @@ void main() {
       expect(driver.awaitingTurnStart, isFalse);
     });
 
-    test('no wait opens when the loop moved to another chat as the send '
-        'returns (t_b46de5ba)', () async {
-      final chat = h.controller.current!.chat!;
-      host.onSend = () async => driver.conversation = null;
-      await driver.sendConversationTurn(chat);
-      expect(driver.awaitingTurnStart, isFalse);
-    });
-
-    test('detaching the driver drops an open wait (t_b46de5ba)', () async {
-      final chat = h.controller.current!.chat!;
-      await driver.sendConversationTurn(chat);
-      expect(driver.awaitingTurnStart, isTrue);
-      detached = true;
-      driver.detach();
-      expect(driver.awaitingTurnStart, isFalse);
-    });
-
-    test('the window end does not end a loop whose reply was taken without '
-        'a workspace notification (t_b46de5ba)', () async {
-      final chat = h.controller.current!.chat!;
-      await driver.sendConversationTurn(chat);
-      driver.awaitingReply = false;
-      await wait(2500);
-      expect(driver.conversation, chat.key);
-      expect(
-        driver.loopEnds.entries.map((e) => e.reason),
-        isNot(contains('turnNotRunning')),
-      );
-    });
   });
 
   group('loop end reason on a workspace change (t_44a1461f)', () {

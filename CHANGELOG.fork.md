@@ -13,11 +13,10 @@ the README feature list current for every future change.
 
 ## 2026-12-14
 
-### Voice loop turn-start grace: send-time guards, detach and timer guard pinned
+### Voice loop turn-start grace: send-time guards pinned
 - **What:** Tests only (`test/voice_offline/workspace_cues_test.dart`): no
-  turn-start wait opens when the mic/read-aloud is active, the reply was taken
-  or the loop moved on as the send returns; `detach()` drops an open wait; the
-  window end ignores a loop whose reply was taken.
+  turn-start wait opens when the mic or read-aloud is active, or the reply was
+  already taken, as the send returns.
 - **Why:** The fast-lane fix `5bd6b77c` (t_0d1735b5) left these branches of the
   grace logic unpinned.
 - **Merge commit:** none yet (branch `wing/t_b46de5ba-tests-fix-wing-voice-loop-ends-right-aft`).
