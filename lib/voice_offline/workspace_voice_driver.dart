@@ -241,7 +241,6 @@ class WorkspaceVoiceDriver extends ChangeNotifier {
   /// dispose part, after [disposeCar]. Also disposes the screen's voice
   /// controllers and the parts that follow them.
   void detach() {
-    _stopTurnStartWait();
     unawaited(_autoSpeak?.cancel());
     if (_conversationKey != null) {
       VoiceSwitchHolders.screenOn(device).set(host, false);
@@ -728,10 +727,7 @@ class WorkspaceVoiceDriver extends ChangeNotifier {
     );
     if (chat.voiceBusy) {
       openListen(chat);
-    } else if (!_voiceInput.active &&
-        _voiceOutput.owner == null &&
-        awaitingReply &&
-        conversation == chat.key) {
+    } else {
       _awaitTurnStart(chat);
     }
   }
@@ -757,7 +753,6 @@ class WorkspaceVoiceDriver extends ChangeNotifier {
     _turnStartTimer = Timer(turnStartGrace, () {
       _stopTurnStartWait();
       if (conversation == chat.key &&
-          awaitingReply &&
           !chat.voiceBusy &&
           !_voiceInput.active &&
           _voiceOutput.owner == null) {
