@@ -11,6 +11,18 @@ commit between that base and `origin/voice-offline` to date, newest first.
 See [AGENTS.md](AGENTS.md#fork-changelog) for the rule that keeps this file and
 the README feature list current for every future change.
 
+## 2026-12-14
+
+### Voice loop turn-start grace: send-time guards, detach and timer guard pinned
+- **What:** Tests only (`test/voice_offline/workspace_cues_test.dart`): no
+  turn-start wait opens when the mic/read-aloud is active, the reply was taken
+  or the loop moved on as the send returns; `detach()` drops an open wait; the
+  window end ignores a loop whose reply was taken.
+- **Why:** The fast-lane fix `5bd6b77c` (t_0d1735b5) left these branches of the
+  grace logic unpinned.
+- **Merge commit:** none yet (branch `wing/t_b46de5ba-tests-fix-wing-voice-loop-ends-right-aft`).
+- **Card:** t_b46de5ba
+
 ## 2026-12-13
 
 ### Notification ANR fix: call-site wiring and flush retry pinned by tests
