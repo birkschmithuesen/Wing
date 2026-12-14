@@ -367,11 +367,13 @@ void main() {
     // chat busy; the loop must survive that gap.
     late WorkspaceVoiceDriver driver;
     late _Host host;
+    var detached = false;
 
     Future<void> wait(int ms) =>
         Future<void>.delayed(Duration(milliseconds: ms));
 
     setUp(() async {
+      detached = false;
       await h.vadRoute();
       await h.conversationMode(true);
       host = _Host(
@@ -394,7 +396,7 @@ void main() {
 
     tearDown(() {
       driver.endLoop();
-      driver.detach();
+      if (!detached) driver.detach();
       driver.releaseDevice();
     });
 
@@ -678,6 +680,7 @@ void main() {
       final chat = h.controller.current!.chat!;
       await driver.sendConversationTurn(chat);
       expect(driver.awaitingTurnStart, isTrue);
+      detached = true;
       driver.detach();
       expect(driver.awaitingTurnStart, isFalse);
     });
