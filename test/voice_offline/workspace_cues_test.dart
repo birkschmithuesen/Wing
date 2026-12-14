@@ -551,6 +551,67 @@ void main() {
       await wait(50);
     });
 
+    test('a second wait replaces the first: one listen round, no listener '
+        'left behind (n1)', () async {
+      final chat = h.controller.current!.chat!;
+      driver.awaitingReply = true;
+      driver.openTurnStartWaitForTest(chat);
+      driver.openTurnStartWaitForTest(chat);
+      expect(driver.awaitingTurnStart, isTrue);
+      h.gatewayEvent('message.start');
+      await wait(100);
+      expect(chat.voiceBusy, isTrue);
+      expect(driver.awaitingTurnStart, isFalse);
+      expect(driver.bargeIn.listening, isTrue, reason: 'the one listen round');
+      await driver.bargeIn.close('test');
+      expect(driver.bargeIn.listening, isFalse);
+      driver.awaitingReply = true;
+      h.gatewayEvent('message.delta', {'text': 'more'});
+      await wait(100);
+      expect(
+        driver.bargeIn.listening,
+        isFalse,
+        reason: 'the replaced first wait must not listen on',
+      );
+    });
+
+    test('a loop that ended during the send opens no turn-start wait (n2)',
+        () async {
+      final chat = h.controller.current!.chat!;
+      host.onSend = () async {
+        driver.conversation = null;
+      };
+      await driver.sendConversationTurn(chat);
+      expect(chat.voiceBusy, isFalse);
+      expect(driver.awaitingReply, isTrue, reason: 'only the key differs');
+      expect(driver.awaitingTurnStart, isFalse);
+    });
+
+    test('detach drops an open turn-start wait (o4)', () async {
+      // Own driver: detach() disposes its controllers, so it runs once here
+      // and the group tearDown only handles the shared driver.
+      final chat = h.controller.current!.chat!;
+      final own = WorkspaceVoiceDriver(
+        host: _Host(
+          h.controller,
+          VoiceInputController(device: h.device),
+          VoiceOutputController(h.device),
+        ),
+        device: h.device,
+        backgroundHost: h.background,
+        headphoneHost: h.route,
+        turnStartGrace: const Duration(seconds: 2),
+      );
+      own.attach();
+      own.conversation = chat.key;
+      own.awaitingReply = true;
+      own.openTurnStartWaitForTest(chat);
+      expect(own.awaitingTurnStart, isTrue);
+      own.detach();
+      expect(own.awaitingTurnStart, isFalse);
+      own.releaseDevice();
+    });
+
     test('a reply taken during the wait ends it; a later busy chat opens no '
         'listen round from it (m8)', () async {
       final chat = h.controller.current!.chat!;

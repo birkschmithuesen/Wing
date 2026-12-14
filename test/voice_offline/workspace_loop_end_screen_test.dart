@@ -71,6 +71,25 @@ void main() {
       await h.settle(tester);
     });
 
+    testWidgets('a ${how.name} chat keeps the loop while no reply is awaited '
+        '(n3)', (tester) async {
+      await h.show(tester);
+      final driver = driverOf(tester);
+      final chat = h.controller.current!.chat!;
+      await endedTurn(tester, how);
+      driver.conversation = chat.key;
+      driver.awaitingReply = false;
+      expect(driver.awaitingTurnStart, isFalse);
+      await change(tester);
+      expect(driver.conversation, chat.key);
+      expect(
+        driver.loopEnds.entries.map((e) => e.reason),
+        isNot(contains('workspace:turnEnded')),
+      );
+      driver.endLoop();
+      await h.settle(tester);
+    });
+
     testWidgets('a ${how.name} chat ends the loop with workspace:turnEnded '
         'without a turn-start wait (o6)', (tester) async {
       await h.show(tester);
