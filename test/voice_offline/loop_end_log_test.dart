@@ -31,10 +31,10 @@ void main() {
   });
 
   test('only the user\'s own actions are explicit', () {
-    for (final r in ['cancelRecording', 'stopSpeech', 'modeOff', 'background:notification']) {
+    for (final r in ['cancelRecording', 'stopSpeech', 'modeOff', 'background:notification', 'workspace:chatChanged']) {
       expect(LoopEndLog.explicit(r), isTrue, reason: r);
     }
-    for (final r in ['background:idleTimeout', 'error', 'notice', 'canContinue:voiceBusy', 'background:call']) {
+    for (final r in ['background:idleTimeout', 'error', 'notice', 'canContinue:voiceBusy', 'background:call', 'workspace:needsUserInput', 'workspace:turnEnded', 'turnNotRunning']) {
       expect(LoopEndLog.explicit(r), isFalse, reason: r);
     }
   });

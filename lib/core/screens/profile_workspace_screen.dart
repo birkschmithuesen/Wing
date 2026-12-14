@@ -68,7 +68,7 @@ import '../widgets/mention_suggestions.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'chat_account_usage_screen.dart';
-import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:flutter/foundation.dart' show ValueListenable, visibleForTesting;
 import '../services/background_monitoring_service.dart';
 import 'package:flutter/services.dart';
 
@@ -208,6 +208,9 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
     backgroundHost: widget.backgroundVoice,
     headphoneHost: widget.headphoneRoute,
   );
+  /// Test seam: the screen's voice driver, for the loop-end wiring tests.
+  @visibleForTesting
+  WorkspaceVoiceDriver get voiceDriverForTest => _voice;
   @override
   ProfileChat? get currentChat =>
       controller.notificationChat ?? controller.current?.chat;
@@ -616,13 +619,19 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
       _voice.cancel();
     }
     final loop = _voice.conversation;
-    if (loop != null &&
-        (current == null ||
-            current.key != loop ||
-            current.needsUserInput ||
-            (_voice.awaitingReply && current.voiceTurnEnded))) {
-      _voice.endLoop();
-    }
+    if (loop == null) return;
+    // Own reasons keep each end attributable in the loop-end log. A send
+    // still waiting for its turn to start must not read the previous turn's
+    // failed/cancelled state as its own (t_0d1735b5).
+    final reason = workspaceLoopEndReason(
+      loop: loop,
+      current: current?.key,
+      needsUserInput: current?.needsUserInput ?? false,
+      awaitingReply: _voice.awaitingReply,
+      awaitingTurnStart: _voice.awaitingTurnStart,
+      turnEnded: current?.voiceTurnEnded ?? false,
+    );
+    if (reason != null) _voice.endLoop(reason);
   }
 
   void _syncVoiceTarget() {
