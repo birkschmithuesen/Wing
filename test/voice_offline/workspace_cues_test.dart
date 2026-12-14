@@ -624,6 +624,48 @@ void main() {
       expect(driver.awaitingTurnStart, isFalse);
       expect(driver.bargeIn.listening, isFalse);
     });
+
+    test('no wait opens when the microphone is already open as the send '
+        'returns (t_b46de5ba)', () async {
+      final chat = h.controller.current!.chat!;
+      host.onSend = () async {
+        await host.voiceInput.start(
+          const LocalVoiceInputSettings(language: ''),
+          const VoiceDraft(text: '', selectionStart: 0, selectionEnd: 0),
+          (_) {},
+          createRemote: () => throw StateError('local only'),
+        );
+      };
+      await driver.sendConversationTurn(chat);
+      expect(host.voiceInput.active, isTrue);
+      expect(driver.awaitingTurnStart, isFalse);
+    });
+
+    test('no wait opens when read-aloud owns the output as the send returns '
+        '(t_b46de5ba)', () async {
+      final chat = h.controller.current!.chat!;
+      h.device.playbackDelay = Completer<void>();
+      host.onSend = () async {
+        unawaited(
+          host.voiceOutput.playAudio(Object(), () async => Uint8List(4)),
+        );
+        await wait(50);
+      };
+      await driver.sendConversationTurn(chat);
+      expect(host.voiceOutput.owner, isNotNull);
+      expect(driver.awaitingTurnStart, isFalse);
+      h.device.playbackDelay!.complete();
+      await wait(50);
+    });
+
+    test('no wait opens when the reply was already taken as the send '
+        'returns (t_b46de5ba)', () async {
+      final chat = h.controller.current!.chat!;
+      host.onSend = () async => driver.awaitingReply = false;
+      await driver.sendConversationTurn(chat);
+      expect(driver.awaitingTurnStart, isFalse);
+    });
+
   });
 
   group('loop end reason on a workspace change (t_44a1461f)', () {
